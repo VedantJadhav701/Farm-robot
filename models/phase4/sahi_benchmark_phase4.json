@@ -1,0 +1,22 @@
+{
+  "negative_controls_fp": {
+    "bare_soil_control.jpg": 0
+  },
+  "test_frames_count": 60,
+  "single_pass_960": {
+    "ms_per_frame": 16.29,
+    "detections_by_class": {
+      "pomegranate_fruit": 1545,
+      "trunk_base": 30,
+      "weed_cluster": 30
+    }
+  },
+  "sahi_512_overlap25": {
+    "ms_per_frame": 101.72,
+    "detections_by_class": {
+      "pomegranate_fruit": 1672,
+      "trunk_base": 39,
+      "weed_cluster": 35
+    }
+  }
+}

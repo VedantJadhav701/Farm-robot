@@ -1,0 +1,15 @@
+{
+  "trunk_base": {
+    "total": 765,
+    "kept": 663,
+    "rejected": 102
+  },
+  "weed_cluster": {
+    "total": 933,
+    "kept": 291,
+    "rejected": 642
+  },
+  "fruit_passthrough": {
+    "total": 8558
+  }
+}
