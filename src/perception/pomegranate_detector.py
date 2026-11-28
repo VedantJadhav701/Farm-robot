@@ -138,13 +138,14 @@ class PomegranateVisionDetector:
     def __init__(
         self,
         weights_path: Optional[str] = None,
-        confidence_threshold: float = 0.85,
+        confidence_threshold: float = 0.68,
         nms_conf: float = 0.25,
         nms_iou: float = 0.45,
         device: str = "auto",
         imgsz: int = 640,
         camera_height_m: float = 1.0,
         camera_distance_m: float = 1.2,
+        active_logger: Optional[Any] = None,
     ):
         self.confidence_threshold = confidence_threshold
         self.nms_conf = nms_conf
@@ -152,6 +153,7 @@ class PomegranateVisionDetector:
         self.imgsz = imgsz
         self.camera_height_m = camera_height_m
         self.camera_distance_m = camera_distance_m
+        self.active_logger = active_logger
         self.crop_target_label = "Pomegranate (Punica granatum)"
 
         # Resolve device
@@ -200,16 +202,23 @@ class PomegranateVisionDetector:
             self.model = None
             self.backend = "hsv_fallback"
 
-    def analyze_crop_image(self, image_bgr: np.ndarray) -> CropDetectionResult:
+    def analyze_crop_image(
+        self,
+        image_bgr: np.ndarray,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> CropDetectionResult:
         """
         Analyze a BGR camera frame and return structured crop detection.
         
         Routes to YOLO inference or HSV fallback depending on model availability.
         """
         if self.model is not None:
-            return self._detect_yolo(image_bgr)
+            res = self._detect_yolo(image_bgr)
         else:
-            return self._detect_hsv_fallback(image_bgr)
+            res = self._detect_hsv_fallback(image_bgr)
+        if self.active_logger is not None:
+            self.active_logger.maybe_log(image_bgr, res, metadata=metadata)
+        return res
 
     # ───────────────────────────────────────────────────────
     #  YOLO Detection Path
