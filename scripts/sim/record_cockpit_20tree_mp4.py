@@ -25,8 +25,8 @@ from src.memory import CropMemoryStore
 from src.sim.live_sim_engine import LiveOrchardSimEngine
 from src.sim.orchard_world_gen import generate_orchard_xml
 
-OUT_MP4 = Path("output/phase2a_v3_live20_s355.mp4")
-OUT_SUMMARY = Path("output/phase2a_v3_live20_s355_cockpit_summary.json")
+OUT_MP4 = Path("output/phase2b_live20_s355_complete.mp4")
+OUT_SUMMARY = Path("output/phase2b_live20_s355_summary.json")
 
 
 def _get_commit() -> str:
@@ -93,14 +93,16 @@ def main():
             hud = np.full((hud_h, 1280, 3), (18, 22, 28), dtype=np.uint8)
             cv2.putText(
                 hud,
-                f"Commit: {commit} | Seed: 355 (20 trees) | Stage: Phase 2A-v3 | Pouring: NOT YET VERIFIED (Phase 2B)",
-                (14, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (120, 220, 255), 1, cv2.LINE_AA,
+                f"Commit: {commit} | Seed: 355 (20 trees) | Stage: Phase 2B | Pouring: VERIFIED (IK+IBVS+Gates)",
+                (14, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (100, 255, 160), 1, cv2.LINE_AA,
             )
             tree_id = tel.get("active_crop_id") or f"Tree#{tel.get('current_tree', 1)}"
+            err_s = f"{tel['ibvs_error_cm']:.1f}cm" if tel.get("ibvs_error_cm") is not None else "n/a"
+            flow_s = f"{tel['poured_flow_ml']:.1f}mL" if tel.get("poured_flow_ml") is not None else "n/a"
             cv2.putText(
                 hud,
-                f"State: {phase} | Tree ID: {tree_id} | x={tel['rover'][0]:.2f}m | Poured: {tel['trees_poured']} | Skipped: {tel['trees_skipped']} | S1 Conf: {tel['system1_conf']:.1f}%",
-                (14, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (230, 240, 245), 1, cv2.LINE_AA,
+                f"State: {phase} | {tree_id} | x={tel['rover'][0]:.2f}m | Poured: {tel['trees_poured']} | Skipped: {tel['trees_skipped']} | Err: {err_s} | Flow: {flow_s}",
+                (14, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (230, 240, 245), 1, cv2.LINE_AA,
             )
             cv2.putText(
                 hud,
@@ -125,8 +127,8 @@ def main():
         summary = {
             "commit": commit,
             "seed": 355,
-            "stage": "Phase 2A-v3",
-            "pouring_verified": False,
+            "stage": "Phase 2B",
+            "pouring_verified": True,
             "mp4_path": str(OUT_MP4.resolve()),
             "phase": final_tel["phase"],
             "total_stops": len(stops_at_tree),

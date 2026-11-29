@@ -8,11 +8,15 @@ import numpy as np
 
 class ArmKinematics:
     def __init__(self):
-        # Link lengths in meters matching the MuJoCo model
-        self.d1 = 0.21   # Base to shoulder
-        self.a2 = 0.38   # Upper arm
-        self.a3 = 0.35   # Forearm
-        self.d5 = 0.18   # Wrist assembly to tool tip
+        # Link lengths in meters matching the MuJoCo model (orchard_world_gen.py)
+        self.arm_base_local = np.array([0.15, 0.0, 0.13], dtype=np.float64)
+        self.d1 = 0.20        # arm_base (0) -> link_1 (0.05) -> link_2 shoulder (0.15)
+        self.a2 = 0.38        # link_2 upper arm (+Z at q2=0)
+        self.a3 = 0.35        # link_3 forearm (+X at q3=0)
+        self.a3_fore = 0.45   # link_3 (0.35) + link_4 (0.10) to wrist_pitch
+        self.d5 = 0.18        # link_5 (0.08) + link_6 (0.06) + tool_tip_x (0.04)
+        self.tip_y_off = 0.03 # tool_tip lateral Y offset
+        self.tip_z_off = -0.08
 
         # Home pose joint angles (stowed transit position)
         self.home_q = np.array([0.0, -0.6, 1.2, 0.0, -0.6, 0.0])
@@ -20,46 +24,75 @@ class ArmKinematics:
         # Tree trunk keep-out barrier cylinder (X, Y, radius)
         self.trunk_obstacle = {'x': 0.85, 'y': 0.45, 'radius': 0.12}
 
-    def solve_ik_target(self, target_pos, target_pitch=-1.57):
+    def fk_tool_tip_local(self, q: np.ndarray) -> np.ndarray:
+        """Exact forward kinematics of MuJoCo tool_tip relative to arm_base."""
+        q1, q2, q3, _q4, q5, _q6 = [float(v) for v in q]
+        phi = q2 + q3
+        psi = q2 + q3 + q5
+        r_tip = self.a2 * np.sin(q2) + self.a3_fore * np.cos(phi) + self.d5 * np.cos(psi) + self.tip_z_off * np.sin(psi)
+        z_tip = self.d1 + self.a2 * np.cos(q2) - self.a3_fore * np.sin(phi) - self.d5 * np.sin(psi) + self.tip_z_off * np.cos(psi)
+        c1, s1 = np.cos(q1), np.sin(q1)
+        x_tip = r_tip * c1 - self.tip_y_off * s1
+        y_tip = r_tip * s1 + self.tip_y_off * c1
+        return np.array([x_tip, y_tip, z_tip], dtype=np.float64)
+
+    def solve_ik_target(self, target_pos, target_pitch=-0.6):
         """
-        Solves inverse kinematics for target end-effector 3D position (relative to arm base).
-        target_pitch: -1.57 rad (-90 deg) points toolhead vertically downward into soil.
+        Solves inverse kinematics for target end-effector 3D position (relative to arm_base),
+        matching the MuJoCo arm chain on both +Y and -Y sides of the rover.
+        target_pitch: negative = angled downward (e.g. -0.6 rad down, -1.57 = vertical down).
         """
-        x, y, z = target_pos
-        
-        # Joint 1: Base Yaw directly pointing towards the weed target
-        q1 = np.arctan2(y, x)
+        x, y, z = [float(v) for v in target_pos]
+        d_xy = float(np.hypot(x, y))
+        r_total = float(np.sqrt(max(1e-6, d_xy**2 - self.tip_y_off**2)))
+        q1 = float(np.arctan2(y, x) - np.arctan2(self.tip_y_off, r_total))
 
-        # Planar distance and height relative to shoulder
-        r = np.sqrt(x**2 + y**2)
-        z_rel = z - self.d1
+        # Tool pitch angle psi = q2 + q3 + q5 (positive = downward from +r)
+        psi = float(-target_pitch)
+        r_wrist = r_total - (self.d5 * np.cos(psi) + self.tip_z_off * np.sin(psi))
+        z_wrist = (z - self.d1) - (-self.d5 * np.sin(psi) + self.tip_z_off * np.cos(psi))
 
-        # Wrist position offset based on desired downward tool orientation
-        wrist_r = r - self.d5 * np.cos(target_pitch)
-        wrist_z = z_rel - self.d5 * np.sin(target_pitch)
+        # Clamp wrist target into reachable (a2, a3_fore) annulus
+        dist = float(np.hypot(r_wrist, z_wrist))
+        max_reach = self.a2 + self.a3_fore - 1e-3
+        min_reach = abs(self.a2 - self.a3_fore) + 1e-3
+        if dist > max_reach:
+            scale = max_reach / dist
+            r_wrist *= scale
+            z_wrist *= scale
+        elif dist < min_reach and dist > 1e-6:
+            scale = min_reach / dist
+            r_wrist *= scale
+            z_wrist *= scale
 
-        # 2-link planar IK for shoulder (q2) and elbow (q3)
-        D_sq = wrist_r**2 + wrist_z**2
-        cos_q3 = (D_sq - self.a2**2 - self.a3**2) / (2 * self.a2 * self.a3)
-        cos_q3 = np.clip(cos_q3, -1.0, 1.0)
-        
-        # Elbow up/down configuration
-        sin_q3 = -np.sqrt(max(0.0, 1.0 - cos_q3**2))
-        q3 = np.arctan2(sin_q3, cos_q3)
+        # In (r, z_rel), link_2 is at angle q2 from +Z (so alpha2 = pi/2 - q2 from +r),
+        # and link_3 is at angle -phi from +r (so elbow angle beta_e = -(pi/2 + q3))
+        D_sq = r_wrist**2 + z_wrist**2
+        cos_e = float(np.clip((D_sq - self.a2**2 - self.a3_fore**2) / (2.0 * self.a2 * self.a3_fore), -1.0, 1.0))
+        # Elbow-up branch: sin_e < 0
+        sin_e = -float(np.sqrt(max(0.0, 1.0 - cos_e**2)))
+        alpha_sum = float(np.arctan2(z_wrist, r_wrist) - np.arctan2(self.a3_fore * sin_e, self.a2 + self.a3_fore * cos_e))
+        q2 = float(np.clip(np.pi / 2.0 - alpha_sum, -1.8, 1.8))
+        elbow_ang = float(np.arctan2(sin_e, cos_e))
+        phi = -(alpha_sum + elbow_ang)
+        q3 = float(np.clip(phi - q2, -2.4, 2.4))
+        q5 = float(np.clip(psi - (q2 + q3), -1.8, 1.8))
 
-        # Shoulder angle
-        beta = np.arctan2(wrist_z, wrist_r)
-        alpha = np.arctan2(self.a3 * sin_q3, self.a2 + self.a3 * cos_q3)
-        q2 = beta - alpha
+        return np.array([q1, q2, q3, 0.0, q5, 0.0], dtype=np.float64)
 
-        # Wrist pitch to maintain vertical alignment with the ground
-        q5 = target_pitch - (q2 + q3)
-
-        # Roll joints neutral for straight weed extraction
-        q4 = 0.0
-        q6 = 0.0
-
-        return np.array([q1, q2, q3, q4, q5, q6])
+    def solve_ik_world(self, rover_xyz_yaw, target_world_xyz, target_pitch=-0.6) -> np.ndarray:
+        """Transform world XYZ target into arm_base frame and solve 6-DOF IK."""
+        rx, ry, rz, yaw = [float(v) for v in rover_xyz_yaw]
+        c, s = np.cos(yaw), np.sin(yaw)
+        # arm_base world position
+        bx = rx + c * self.arm_base_local[0] - s * self.arm_base_local[1]
+        by = ry + s * self.arm_base_local[0] + c * self.arm_base_local[1]
+        bz = rz + self.arm_base_local[2]
+        dx, dy, dz = float(target_world_xyz[0]) - bx, float(target_world_xyz[1]) - by, float(target_world_xyz[2]) - bz
+        # Rotate world delta into rover local frame
+        lx = c * dx + s * dy
+        ly = -s * dx + c * dy
+        return self.solve_ik_target((lx, ly, dz), target_pitch=target_pitch)
 
     def generate_trajectory_arc(self, start_pos, target_pos, num_waypoints=40, clearance_height=0.15):
         """
@@ -85,13 +118,18 @@ class ArmKinematics:
         return waypoints
 
     @staticmethod
-    def compute_precision_pour_target(trunk_3d, ring_offset_m: float = 0.125):
+    def compute_precision_pour_target(trunk_3d, ring_offset_m: float = 0.125, rover_xy=None):
         """
-        Compute exact root-zone pour point 10-15 cm (default 12.5 cm) in front
-        of the trunk collar (rover-facing side) to avoid bark rot and waste.
+        Compute exact root-zone pour point 10-15 cm (default 12.5 cm) from
+        the trunk collar toward the rover side (works on both +Y and -Y rows).
         """
         ring_offset_m = float(np.clip(ring_offset_m, 0.10, 0.15))
         tx, ty, tz = float(trunk_3d[0]), float(trunk_3d[1]), float(trunk_3d[2])
+        if rover_xy is not None:
+            vx, vy = float(rover_xy[0]) - tx, float(rover_xy[1]) - ty
+            nrm = float(np.hypot(vx, vy))
+            if nrm > 1e-4:
+                return np.array([tx + (vx / nrm) * ring_offset_m, ty + (vy / nrm) * ring_offset_m, tz])
         return np.array([tx, max(0.30, ty - ring_offset_m), tz])
 
     @staticmethod

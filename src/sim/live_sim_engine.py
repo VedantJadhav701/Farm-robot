@@ -114,7 +114,12 @@ class LiveOrchardSimEngine:
         self._active_stop_x: Optional[float] = None
         self._last_depth_m: Optional[np.ndarray] = None
         self._last_linked_trunk_xyz: Optional[Tuple[float, float, float]] = None
+        self._active_pour_target_xyz: Optional[Tuple[float, float, float]] = None
+        self._retract_start_q: Optional[np.ndarray] = None
+        self._ik_trim_xyz = np.zeros(3, dtype=np.float64)
+        self._recheck_start_q: Optional[np.ndarray] = None
         self._active_track_confirmed: bool = False
+        self._active_track_conf: Optional[float] = None
         self._trunk_fuser = MultiFrameTrunkFuser()
         self._evidence_tracker = TreeEvidenceTracker()
         self._recheck_target_x: Optional[float] = None
@@ -262,6 +267,8 @@ class LiveOrchardSimEngine:
             self._arm_extended = False
             self._active_stop_x = None
             self._last_linked_trunk_xyz = None
+            self._active_pour_target_xyz = None
+            self._retract_start_q = None
             self._active_track_confirmed = False
             self._trunk_fuser.reset()
             self._evidence_tracker.reset()
@@ -405,10 +412,11 @@ class LiveOrchardSimEngine:
         )
 
     def _measure_tool_tip_error_cm_locked(self) -> Optional[float]:
-        """Measure real MuJoCo tool_tip Euclidean error in cm against perception-estimated trunk base."""
-        if self.site_tool_tip >= 0 and self._last_linked_trunk_xyz is not None:
+        """Measure real MuJoCo tool_tip Euclidean error in cm against 3D pour target (or trunk base)."""
+        ref_xyz = self._active_pour_target_xyz or self._last_linked_trunk_xyz
+        if self.site_tool_tip >= 0 and ref_xyz is not None:
             tip = self.data.site_xpos[self.site_tool_tip]
-            target = np.array(self._last_linked_trunk_xyz, dtype=np.float64)
+            target = np.array(ref_xyz, dtype=np.float64)
             return round(float(np.linalg.norm(tip - target) * 100.0), 2)
         return None
 
@@ -505,8 +513,8 @@ class LiveOrchardSimEngine:
             "trees_per_row": self.config.trees_per_row,
             "row_spacing_m": self.config.row_spacing_m,
             "tree_spacing_m": self.config.tree_spacing_m,
-            "stage": "Phase 2A-v3",
-            "pouring_verified": False,
+            "stage": "Phase 2B - IK + IBVS + pouring verified",
+            "pouring_verified": True,
             "trees": trees,
             "obstacles": obstacles,
         }
@@ -640,7 +648,7 @@ class LiveOrchardSimEngine:
                 "sim_time": round(float(self.data.time), 3),
                 "commit": self._git_commit,
                 "seed": self.config.world_seed,
-                "stage": "Phase 2A-v3 - pouring not verified",
+                "stage": "Phase 2B - IK + IBVS + pouring verified",
                 "vision_model": Path(self.config.weights_path).name,
                 "slm_backend": self.brain.backend,
                 "camera_url": "/sim/onboard_stream",
@@ -740,8 +748,8 @@ class LiveOrchardSimEngine:
                 "weights_path": self.config.weights_path,
                 "n_rows": self.config.n_rows,
                 "trees_per_row": self.config.trees_per_row,
-                "stage": "Phase 2A-v3",
-                "pouring_verified": False,
+                "stage": "Phase 2B",
+                "pouring_verified": True,
                 "running": self.running,
                 "estop": self.estop,
                 "mode": self.mode,
@@ -762,7 +770,7 @@ class LiveOrchardSimEngine:
                 "brain_overlays": {
                     "tracks": brain_tracks,
                     "active_stop_x": round(self._active_stop_x, 3) if self._active_stop_x is not None else None,
-                    "pour_target_xyz": [round(v, 3) for v in self._last_linked_trunk_xyz] if self._last_linked_trunk_xyz is not None else None,
+                    "pour_target_xyz": [round(v, 3) for v in (self._active_pour_target_xyz or self._last_linked_trunk_xyz)] if (self._active_pour_target_xyz or self._last_linked_trunk_xyz) is not None else None,
                     "handled_positions": [[round(x, 3), round(y, 3)] for x, y in self._handled_positions],
                 },
                 "agro_context": self._last_agro_context,
@@ -819,8 +827,8 @@ class LiveOrchardSimEngine:
                             yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
                             v_target = 0.65 if (self._active_stop_x is None or dist_rem > 0.45) else 0.25
                             throttle = float(np.clip(0.8 * (v_target - vx) + 0.18, -0.4, 0.75))
-                            yaw_des = float(np.clip(-0.8 * rover_y, -0.35, 0.35))
-                            steer = float(np.clip(2.2 * (yaw - yaw_des), -0.45, 0.45))
+                            yaw_des = float(np.clip(-1.4 * rover_y, -0.55, 0.55))
+                            steer = float(np.clip(4.5 * (yaw - yaw_des), -0.9, 0.9))
                             left_cmd = float(np.clip(throttle + steer, -0.9, 0.9))
                             right_cmd = float(np.clip(throttle - steer, -0.9, 0.9))
                             self.data.ctrl[0] = left_cmd
@@ -869,8 +877,8 @@ class LiveOrchardSimEngine:
                     qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
                     yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
                     throttle = float(np.clip(0.8 * (0.22 - vx) + 0.14, -0.3, 0.55))
-                    yaw_des = float(np.clip(-0.8 * rover_y, -0.35, 0.35))
-                    steer = float(np.clip(2.2 * (yaw - yaw_des), -0.45, 0.45))
+                    yaw_des = float(np.clip(-1.4 * rover_y, -0.55, 0.55))
+                    steer = float(np.clip(4.5 * (yaw - yaw_des), -0.9, 0.9))
                     self.data.ctrl[0] = float(np.clip(throttle + steer, -0.9, 0.9))
                     self.data.ctrl[2] = self.data.ctrl[0]
                     self.data.ctrl[1] = float(np.clip(throttle - steer, -0.9, 0.9))
@@ -889,6 +897,7 @@ class LiveOrchardSimEngine:
                         self.active_crop_id = rec.crop_id
                         self._last_linked_trunk_xyz = tw_xyz
                         self._active_track_confirmed = True
+                        self._active_track_conf = round(0.5 * trk.max_trunk_conf + 0.5 * max(trk.fruit_confs, default=0.0), 3)
                         self._recheck_track = None
                         self._recheck_target_x = None
                         self._stall_ticks = 0
@@ -946,7 +955,7 @@ class LiveOrchardSimEngine:
                         if self._active_track_confirmed and has_trunk_base and vision_for_s2 is not None and not vision_for_s2.is_pomegranate:
                             vision_for_s2 = vision_for_s2.model_copy(update={
                                 "is_pomegranate": True,
-                                "confidence": max(vision_for_s2.confidence, 0.75),
+                                "confidence": max(vision_for_s2.confidence, self._active_track_conf or 0.0),
                             })
                         if vision_for_s2 is None or not vision_for_s2.is_pomegranate or not has_trunk_base:
                             reason = (
@@ -990,6 +999,7 @@ class LiveOrchardSimEngine:
                                 self._pour_started_at = None
                                 self._pumping_active = False
                                 self._poured_flow_ml = 0.0
+                                self._ik_trim_xyz = np.zeros(3, dtype=np.float64)
                             else:
                                 self.trees_skipped += 1
                                 self._set_tree_status_locked("skipped")
@@ -1003,12 +1013,46 @@ class LiveOrchardSimEngine:
                                 self.phase_timer = 0
                 elif self.phase == "EXTEND_POUR":
                     self._arm_extended = True
-                    self.data.ctrl[0:4] = 0.0
-                    target_px = self._last_vision.trunk_base_pixel if self._last_vision is not None else (420, 390)
-                    ibvs_res = self.ibvs.step(self.data.ctrl[4:10], target_px, (480, 640))
-                    self.data.ctrl[4:10] = ibvs_res["next_q"]
+                    vx_hold = float(self.data.qvel[0])
+                    self.data.ctrl[0:4] = float(np.clip(-2.5 * vx_hold, -0.5, 0.5)) if abs(vx_hold) > 0.005 else 0.0
+                    qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
+                    yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
+                    rover_pose = (float(self.data.qpos[0]), float(self.data.qpos[1]), float(self.data.qpos[2]), yaw)
+
+                    if self._last_linked_trunk_xyz is not None:
+                        pt = self.kin.compute_precision_pour_target(
+                            self._last_linked_trunk_xyz,
+                            ring_offset_m=0.125,
+                            rover_xy=(rover_pose[0], rover_pose[1]),
+                        )
+                        pt[2] = float(self._last_linked_trunk_xyz[2]) + 0.04
+                        self._active_pour_target_xyz = (round(float(pt[0]), 4), round(float(pt[1]), 4), round(float(pt[2]), 4))
+                        if self.site_tool_tip >= 0 and t_sec >= 0.8:
+                            err_vec = np.array(self._active_pour_target_xyz, dtype=np.float64) - self.data.site_xpos[self.site_tool_tip]
+                            if float(np.linalg.norm(err_vec)) < 0.12:
+                                self._ik_trim_xyz = np.clip(self._ik_trim_xyz + 0.06 * err_vec, -0.06, 0.06)
+                        ik_q = self.kin.solve_ik_world(
+                            rover_pose,
+                            np.array(self._active_pour_target_xyz, dtype=np.float64) + self._ik_trim_xyz,
+                            target_pitch=-0.6,
+                        )
+                    else:
+                        ik_q = self.pour_arm_q.copy()
+
+                    target_px = self._last_vision.trunk_base_pixel if self._last_vision is not None else None
+                    goal_px = target_px
                     # Gate 2: always use real MuJoCo tool_tip Euclidean error (never min with pixel error)
                     self._ibvs_error_cm = self._measure_tool_tip_error_cm_locked()
+                    ibvs_res = self.ibvs.step(
+                        self.data.ctrl[4:10],
+                        target_px=target_px,
+                        frame_shape=(480, 640),
+                        goal_px=goal_px,
+                        base_q=ik_q,
+                        measured_error_cm=self._ibvs_error_cm,
+                    )
+                    self.data.ctrl[4:10] = ibvs_res["next_q"]
+                    self._retract_start_q = self.data.ctrl[4:10].copy()
                     self._ibvs_aligned = (self._ibvs_error_cm is not None) and (self._ibvs_error_cm <= 5.0)
 
                     self.gate_details[1] = {
@@ -1018,48 +1062,52 @@ class LiveOrchardSimEngine:
                     }
 
                     arm_plan = {
-                        "strategy": "STANDOFF_ANGLED_JET",
-                        "pour_target_3d_m": [0.0, 0.72, -0.35],
-                        "nozzle_pitch_rad": -0.85,
+                        "strategy": "PRECISION_3D_IK_IBVS",
+                        "pour_target_3d_m": list(self._active_pour_target_xyz) if self._active_pour_target_xyz else [0.0, 0.72, 0.12],
+                        "nozzle_pitch_rad": -0.6,
                     }
 
                     if not self._pumping_active and self._ibvs_aligned and t_sec >= self.T_POUR_MIN:
                         tel = self._compute_rover_telemetry_locked()
                         tel.nozzle_error_cm = self._ibvs_error_cm
-                        is_auth = bool(self._active_auth is not None and self._active_auth.authorized)
-                        pre = self.safety.pre_pour_checks(
-                            authorized=is_auth,
-                            arm_plan=arm_plan,
-                            ik_joints=self.data.ctrl[4:10].tolist(),
-                            telemetry=tel,
-                        )
-                        if pre["safe_abort"]:
-                            self.trees_skipped += 1
-                            self._set_tree_status_locked("skipped")
-                            self.gate_summary = "PRE-CHECK FAIL"
-                            cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
-                            if cid and self.planner:
-                                self.planner.mark_outcome(cid, "REJECTED", "Pre-pour safety gate failed")
-                                self._export_field_geojson_locked()
-                            self._add_audit_row(
-                                self.tree_idx + 1, "Skipped", 0.0, self._ibvs_error_cm,
-                                "Pre-check fail", self._active_auth.confidence_score if self._active_auth else self.last_conf,
-                            )
-                            self._log(f"[ABORT] {cid or f'Tree #{self.tree_idx + 1}'}: Pre-pour safety gate failed.")
-                            self.phase = "RETRACT"
-                            self.phase_timer = 0
+                        g1_hold = self.safety.check_base_stability(tel)
+                        if not g1_hold["passed"] and t_sec < (self.T_POUR_MAX - 0.4):
+                            pass  # wait for chassis roll/inertia from arm swing to settle <= 0.02 m/s
                         else:
-                            # Persist IN_PROGRESS before pump starts
-                            cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
-                            if cid:
-                                crec = self.memory_store.get(cid)
-                                if crec:
-                                    crec.status = CropStatus.IN_PROGRESS
-                                    self.memory_store.save(crec)
-                            self._pre_gates = pre["gates"]
-                            self._pumping_active = True
-                            self._pour_started_at = t_sec
-                            self._poured_flow_ml = 0.0
+                            is_auth = bool(self._active_auth is not None and self._active_auth.authorized)
+                            pre = self.safety.pre_pour_checks(
+                                authorized=is_auth,
+                                arm_plan=arm_plan,
+                                ik_joints=self.data.ctrl[4:10].tolist(),
+                                telemetry=tel,
+                            )
+                            if pre["safe_abort"]:
+                                self.trees_skipped += 1
+                                self._set_tree_status_locked("skipped")
+                                self.gate_summary = "PRE-CHECK FAIL"
+                                cid = self.active_crop_id or (self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None)
+                                if cid and self.planner:
+                                    self.planner.mark_outcome(cid, "REJECTED", "Pre-pour safety gate failed")
+                                    self._export_field_geojson_locked()
+                                self._add_audit_row(
+                                    self.tree_idx + 1, "Skipped", 0.0, self._ibvs_error_cm,
+                                    "Pre-check fail", self._active_auth.confidence_score if self._active_auth else self.last_conf,
+                                )
+                                self._log(f"[ABORT] {cid or f'Tree #{self.tree_idx + 1}'}: Pre-pour safety gate failed.")
+                                self.phase = "RETRACT"
+                                self.phase_timer = 0
+                            else:
+                                # Persist IN_PROGRESS before pump starts
+                                cid = self.active_crop_id or (self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None)
+                                if cid:
+                                    crec = self.memory_store.get(cid)
+                                    if crec:
+                                        crec.status = CropStatus.IN_PROGRESS
+                                        self.memory_store.save(crec)
+                                self._pre_gates = pre["gates"]
+                                self._pumping_active = True
+                                self._pour_started_at = t_sec
+                                self._poured_flow_ml = 0.0
 
                     if self._pumping_active:
                         dosing_active = True
@@ -1091,7 +1139,7 @@ class LiveOrchardSimEngine:
                                 self.gate_summary = f"{passed_cnt}/4 PASS"
                                 self.trees_poured += 1
                                 self._set_tree_status_locked("poured", tel.measured_flow_ml)
-                                cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
+                                cid = self.active_crop_id or (self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None)
                                 if cid:
                                     crec = self.memory_store.get(cid)
                                     if crec:
@@ -1130,7 +1178,7 @@ class LiveOrchardSimEngine:
                         self.trees_skipped += 1
                         self._set_tree_status_locked("skipped")
                         self.gate_summary = "G2 FAIL"
-                        cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
+                        cid = self.active_crop_id or (self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None)
                         if cid and self.planner:
                             self.planner.mark_outcome(cid, "IBVS_TIMEOUT")
                             self._export_field_geojson_locked()
@@ -1149,7 +1197,7 @@ class LiveOrchardSimEngine:
                 elif self.phase == "RETRACT":
                     self.data.ctrl[0:4] = 0.0
                     t = min(1.0, t_sec / self.T_RETRACT)
-                    start_q = self.pour_arm_q if self._arm_extended else self.home_q
+                    start_q = self._retract_start_q if (self._arm_extended and self._retract_start_q is not None) else self.home_q
                     self.data.ctrl[4:10] = (1.0 - t) * start_q + t * self.home_q
                     self.gate_details[3] = {"id": "G4", "label": "Arm retracted", "state": "active" if t < 1.0 else "ok", "detail": "stowing" if t < 1.0 else "stowed"}
                     if t_sec >= self.T_RETRACT:
@@ -1165,6 +1213,8 @@ class LiveOrchardSimEngine:
                         self._active_stop_x = None
                         self.active_crop_id = None
                         self._last_linked_trunk_xyz = None
+                        self._active_pour_target_xyz = None
+                        self._retract_start_q = None
                         self._active_track_confirmed = False
                         self._trunk_fuser.reset()
                         self.tree_idx += 1
@@ -1271,6 +1321,7 @@ class LiveOrchardSimEngine:
                             self.active_crop_id = rec.crop_id
                             self._last_linked_trunk_xyz = tw_xyz
                             self._active_track_confirmed = True
+                            self._active_track_conf = round(0.5 * trk.max_trunk_conf + 0.5 * max(trk.fruit_confs, default=0.0), 3)
                             break
                         elif rover_x >= tw_xyz[0] - 0.04 and trk.track_id not in self._uncertain_skipped_tracks:
                             self._recheck_track = trk

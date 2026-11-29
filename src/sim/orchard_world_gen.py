@@ -227,7 +227,7 @@ def generate_orchard_xml(
 
         for b_i in range(n_bushes):
             bx = rng.uniform(2.0, max_x - 2.0)
-            by = ry - rng.uniform(1.70, 2.25)
+            by = ry - rng.uniform(2.35, 3.00)
             bid = f"bush_r{r_idx}_{b_i}"
             bodies_xml.append(f"""    <body name="{bid}" pos="{bx:.3f} {by:.3f} 0.02">
       <geom type="cylinder" size="0.03 0.15" pos="0 0 0.15" material="mat_bark"/>
