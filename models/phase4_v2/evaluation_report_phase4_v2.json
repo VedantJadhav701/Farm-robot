@@ -1,0 +1,25 @@
+{
+  "model": "yolo11x-pose (phase4_v2: CropAndWeed + VLM keypoints + FDA)",
+  "imgsz": 960,
+  "best_pt_sha256": "3c825f111b56eaf8e1596d5de7981f18a8cfaaef3654c9bef5e6919b6aa80fdd",
+  "onnx_path": "/workspace/phase4/runs/phase4_v2_yolo11x_pose/weights/best.onnx",
+  "val": {
+    "box_mAP50": 0.7139,
+    "box_mAP50_95": 0.495,
+    "precision": 0.7469,
+    "recall": 0.745,
+    "pose_mAP50": 0.2121,
+    "per_class_ap50": {
+      "pomegranate_fruit": 0.8226,
+      "trunk_base": 0.5616,
+      "weed_cluster": 0.7576
+    }
+  },
+  "frozen_real_test": {
+    "box_mAP50": 0.6335,
+    "box_mAP50_95": 0.4703,
+    "precision": 0.5652,
+    "recall": 0.6206,
+    "pose_mAP50": 0.2437
+  }
+}

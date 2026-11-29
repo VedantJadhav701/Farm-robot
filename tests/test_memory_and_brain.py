@@ -121,7 +121,8 @@ def test_knowledge_base_and_enhanced_decision_maker():
         assert auth_wrong.authorized is False
 
         # 4. Already dosed today -> REJECTED
-        crop.record_dose(DoseEvent(timestamp="2026-11-28T10:00:00+00:00", dose_ml=80.0, outcome="COMPLETED"))
+        from datetime import datetime, timezone
+        crop.record_dose(DoseEvent(timestamp=datetime.now(timezone.utc).isoformat(), dose_ml=80.0, outcome="COMPLETED"))
         store.save(crop)
         auth_repeat = dm.evaluate(intent, _make_vision(True, 0.92), crop_record=crop, frame_id=13)
         assert auth_repeat.authorized is False
