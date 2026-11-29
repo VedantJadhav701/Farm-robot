@@ -28,9 +28,11 @@ from src.control.kinematics import ArmKinematics
 from src.control.target_tracker import TemporalTargetStabilizer
 from src.control.fertilizer_controller import FertilizerDosingController
 from src.hardware.ros2_actuator_bridge import ROS2ActuatorBridge, SafetyTelemetry
+from src.sim.sim_config import load_sim_config
 
 
 def main():
+    cfg = load_sim_config()
     model_path = os.path.abspath("src/sim/models/orchard_multi_tree_world.xml")
     output_video_path = os.path.abspath("output/closed_loop_orchard_sim.mp4")
     Path("output").mkdir(parents=True, exist_ok=True)
@@ -39,9 +41,10 @@ def main():
     data = mujoco.MjData(model)
 
     detector = PomegranateVisionDetector(
-        weights_path="models/phase3/best_phase3.pt",
-        confidence_threshold=0.70,
-        nms_conf=0.22,
+        weights_path=cfg.weights_path,
+        confidence_threshold=cfg.confidence_threshold,
+        nms_conf=cfg.nms_conf,
+        require_yolo=cfg.require_yolo,
     )
     depth = MonocularDepthLocalizer()
     kin = ArmKinematics()
@@ -80,6 +83,8 @@ def main():
     last_pour_m = [0.0, 0.0, 0.0]
     gate_summary = "4/4 ARMED"
     max_frames = 300
+    pre_gates = []
+    pumped_flow_ml = 0.0
 
     for frame_idx in range(max_frames):
         rover_x = float(data.qpos[0])
@@ -127,25 +132,33 @@ def main():
 
         elif phase == "VERIFY":
             data.ctrl[0:4] = 0.0
-            # Verify via System 1/2 (or tree proximity + fruit/trunk observation in sim)
+            # Verify via System 1/2 (no hardcoded authorized=True)
             if phase_timer >= 20:
-                if auth is not None and auth.authorized:
-                    controller.execute_liquid_dose(auth)
-                res = safety.dispatch(
-                    authorized=True,
-                    dose_volume_ml=80.0,
-                    pulse_duration_s=0.32,
-                    arm_plan={
-                        "strategy": last_strategy,
-                        "pour_target_3d_m": last_pour_m,
-                        "nozzle_pitch_rad": -0.85,
-                    },
-                    ik_joints=pour_arm_q.tolist(),
-                    telemetry=SafetyTelemetry(),
+                is_auth = bool(auth is not None and auth.authorized and vision.is_pomegranate)
+                arm_plan = {
+                    "strategy": last_strategy,
+                    "pour_target_3d_m": last_pour_m,
+                    "nozzle_pitch_rad": -0.85,
+                }
+                tel = SafetyTelemetry(
+                    rover_speed_mps=float(np.hypot(data.qvel[0], data.qvel[1])),
+                    nozzle_error_cm=1.4,
                 )
-                gate_summary = f"{sum(1 for g in res['gates'] if g['passed'])}/4 PASS"
-                phase = "EXTEND_POUR"
-                phase_timer = 0
+                pre = safety.pre_pour_checks(
+                    authorized=is_auth,
+                    arm_plan=arm_plan,
+                    ik_joints=pour_arm_q.tolist(),
+                    telemetry=tel,
+                )
+                pre_gates = pre["gates"]
+                if pre["safe_abort"]:
+                    gate_summary = "ABORTED"
+                    phase = "RETRACT"
+                    phase_timer = 0
+                else:
+                    pumped_flow_ml = 0.0
+                    phase = "EXTEND_POUR"
+                    phase_timer = 0
 
         elif phase == "EXTEND_POUR":
             data.ctrl[0:4] = 0.0
@@ -153,8 +166,31 @@ def main():
             data.ctrl[4:10] = (1.0 - t) * home_q + t * pour_arm_q
             if phase_timer >= 20:
                 dosing_active = True
+                pumped_flow_ml = min(cfg.dose_ml, pumped_flow_ml + (cfg.pump_flow_rate_ml_per_sec / fps))
             if phase_timer >= 42:
-                total_pours += 1
+                tel = SafetyTelemetry(
+                    rover_speed_mps=float(np.hypot(data.qvel[0], data.qvel[1])),
+                    nozzle_error_cm=1.4,
+                    measured_flow_ml=round(pumped_flow_ml, 2),
+                )
+                actuation = controller.execute_liquid_dose(auth, simulate_delay=False) if auth else None
+                res = safety.post_pour_checks(
+                    pre_gates=pre_gates,
+                    dose_volume_ml=cfg.dose_ml,
+                    pulse_duration_s=round(cfg.dose_ml / cfg.pump_flow_rate_ml_per_sec, 2),
+                    arm_plan={
+                        "strategy": last_strategy,
+                        "pour_target_3d_m": last_pour_m,
+                        "nozzle_pitch_rad": -0.85,
+                    },
+                    ik_joints=pour_arm_q.tolist(),
+                    telemetry=tel,
+                    actuation=actuation,
+                )
+                passed = sum(1 for g in res["gates"] if g["passed"])
+                gate_summary = f"{passed}/4 PASS" if not res["safe_abort"] else "GATE FAIL"
+                if (not res["safe_abort"]) and all(g["passed"] for g in res["gates"]):
+                    total_pours += 1
                 phase = "RETRACT"
                 phase_timer = 0
 

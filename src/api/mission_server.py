@@ -261,6 +261,7 @@ class SimControlRequest(BaseModel):
     dose_ml: Optional[float] = Field(default=None, ge=10.0, le=500.0)
     linear: Optional[float] = Field(default=0.0, ge=-1.0, le=1.0)
     turn: Optional[float] = Field(default=0.0, ge=-1.0, le=1.0)
+    clear_memory: bool = False
 
 
 @app.get("/sim", response_class=HTMLResponse)
@@ -310,6 +311,7 @@ def sim_control(req: SimControlRequest):
         dose_ml=req.dose_ml,
         linear=req.linear,
         turn=req.turn,
+        clear_memory=req.clear_memory,
     )
 
 

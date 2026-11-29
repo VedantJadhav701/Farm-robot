@@ -164,7 +164,7 @@ class MissionPlanner:
             for row in sorted(self.field_map.rows, key=lambda r: r.row_id):
                 for crop_id in row.crop_ids:
                     record = self.memory.get(crop_id)
-                    if record and record.status in (CropStatus.DOSED, CropStatus.COMPLETED):
+                    if record and record.status in (CropStatus.DOSED, CropStatus.COMPLETED, CropStatus.MANUAL_REVIEW, CropStatus.IN_PROGRESS):
                         self.completed.add(crop_id)
                     elif record:
                         self.visit_queue.append(crop_id)
@@ -175,7 +175,7 @@ class MissionPlanner:
         elif strategy == "priority_health":
             # Visit unhealthy crops first
             all_crops = self.memory.get_all_by_field(self.field_map.field_id)
-            pending = [c for c in all_crops if c.status not in (CropStatus.DOSED, CropStatus.COMPLETED)]
+            pending = [c for c in all_crops if c.status not in (CropStatus.DOSED, CropStatus.COMPLETED, CropStatus.MANUAL_REVIEW, CropStatus.IN_PROGRESS)]
             pending.sort(key=lambda c: c.health_score)
             self.visit_queue = [c.crop_id for c in pending]
 
@@ -191,7 +191,7 @@ class MissionPlanner:
         while self.visit_queue:
             crop_id = self.visit_queue.pop(0)
             record = self.memory.get(crop_id)
-            if record and record.status in (CropStatus.DOSED, CropStatus.COMPLETED):
+            if record and record.status in (CropStatus.DOSED, CropStatus.COMPLETED, CropStatus.MANUAL_REVIEW, CropStatus.IN_PROGRESS):
                 self.completed.add(crop_id)
                 continue
             self.current_target = crop_id
@@ -200,7 +200,7 @@ class MissionPlanner:
         while self.retry_queue:
             crop_id = self.retry_queue.pop(0)
             record = self.memory.get(crop_id)
-            if record and record.status in (CropStatus.DOSED, CropStatus.COMPLETED):
+            if record and record.status in (CropStatus.DOSED, CropStatus.COMPLETED, CropStatus.MANUAL_REVIEW, CropStatus.IN_PROGRESS):
                 self.completed.add(crop_id)
                 continue
             self.current_target = crop_id
@@ -219,6 +219,10 @@ class MissionPlanner:
             record.status = CropStatus.DOSED
             self.completed.add(crop_id)
             logger.info(f"[MissionPlanner] {crop_id} → DOSED")
+        elif outcome == "MANUAL_REVIEW":
+            record.status = CropStatus.MANUAL_REVIEW
+            self.completed.add(crop_id)
+            logger.warning(f"[MissionPlanner] {crop_id} → MANUAL_REVIEW ({reason})")
         elif outcome in ("SKIPPED", "IBVS_TIMEOUT", "LOW_CONF", "REJECTED"):
             if record.retry_count < record.max_retries:
                 record.status = CropStatus.RETRY_QUEUED

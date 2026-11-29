@@ -1,0 +1,41 @@
+"""
+Simulation Configuration Loader
+===============================
+Centralized config for MuJoCo orchard simulations so all runners load the
+Phase 4.1 vision weights (models/phase4_v2/best_phase4_v2.pt) consistently and
+fail loudly if required weights are missing.
+"""
+
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+from typing import Optional
+
+
+DEFAULT_SIM_WEIGHTS_PATH = "models/phase4_v2/best_phase4_v2.pt"
+
+
+@dataclass
+class SimConfig:
+    weights_path: str = DEFAULT_SIM_WEIGHTS_PATH
+    require_yolo: bool = True
+    confidence_threshold: float = 0.70
+    nms_conf: float = 0.22
+    dose_ml: float = 80.0
+    pump_flow_rate_ml_per_sec: float = 250.0
+
+
+def load_sim_config(config_path: Optional[str] = None) -> SimConfig:
+    """Load SimConfig from JSON file (or ORCHARD_SIM_CONFIG env var), or defaults."""
+    cfg = SimConfig()
+    path_str = config_path or os.environ.get("ORCHARD_SIM_CONFIG")
+    if path_str:
+        p = Path(path_str)
+        if not p.exists():
+            raise FileNotFoundError(f"Simulation config file not found: {p}")
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        for k, v in raw.items():
+            if hasattr(cfg, k):
+                setattr(cfg, k, v)
+    return cfg

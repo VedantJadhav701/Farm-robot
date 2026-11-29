@@ -147,6 +147,7 @@ class PomegranateVisionDetector:
         camera_height_m: float = 1.0,
         camera_distance_m: float = 1.2,
         active_logger: Optional[Any] = None,
+        require_yolo: bool = False,
     ):
         self.confidence_threshold = confidence_threshold
         self.nms_conf = nms_conf
@@ -155,6 +156,7 @@ class PomegranateVisionDetector:
         self.camera_height_m = camera_height_m
         self.camera_distance_m = camera_distance_m
         self.active_logger = active_logger
+        self.require_yolo = require_yolo
         self.crop_target_label = "Pomegranate (Punica granatum)"
 
         # Resolve device
@@ -173,10 +175,16 @@ class PomegranateVisionDetector:
         self._load_model(weights_path)
 
     def _load_model(self, weights_path: Optional[str]):
-        """Load YOLO model from weights. Falls back to HSV if unavailable."""
-        if weights_path and Path(weights_path).exists():
-            self._init_yolo(weights_path)
-            return
+        """Load YOLO model from weights. Raises if require_yolo=True and missing."""
+        if weights_path:
+            if Path(weights_path).exists():
+                self._init_yolo(weights_path)
+                return
+            if self.require_yolo:
+                raise FileNotFoundError(
+                    f"Required YOLO weights not found: '{weights_path}'. "
+                    "Verify the path in SimConfig or download Phase 4.1 weights."
+                )
 
         # Search default paths
         from glob import glob
@@ -185,6 +193,11 @@ class PomegranateVisionDetector:
             if matches:
                 self._init_yolo(matches[-1])  # Use latest
                 return
+
+        if self.require_yolo:
+            raise FileNotFoundError(
+                "No YOLO weights found in DEFAULT_WEIGHT_PATHS and require_yolo=True."
+            )
 
         logger.warning(
             "No YOLO weights found. Using HSV fallback detector. "
@@ -202,6 +215,8 @@ class PomegranateVisionDetector:
             logger.error(f"Failed to load YOLO model: {e}")
             self.model = None
             self.backend = "hsv_fallback"
+            if self.require_yolo:
+                raise RuntimeError(f"Failed to load required YOLO weights '{weights_path}': {e}") from e
 
     def analyze_crop_image(
         self,

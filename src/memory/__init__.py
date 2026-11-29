@@ -12,6 +12,7 @@ days is recognised as one physical entity.
 import json
 import sqlite3
 import os
+import time
 import threading
 import logging
 from datetime import datetime, timezone, date
@@ -29,14 +30,16 @@ logger = logging.getLogger(__name__)
 # ═══════════════════════════════════════════════════════════════
 
 class CropStatus(str, Enum):
-    DISCOVERED   = "discovered"
-    QUEUED       = "queued"
-    APPROACHING  = "approaching"
-    INSPECTING   = "inspecting"
-    DOSED        = "dosed"
-    SKIPPED      = "skipped"
-    RETRY_QUEUED = "retry_queued"
-    COMPLETED    = "completed"
+    DISCOVERED    = "discovered"
+    QUEUED        = "queued"
+    APPROACHING   = "approaching"
+    INSPECTING    = "inspecting"
+    IN_PROGRESS   = "in_progress"
+    DOSED         = "dosed"
+    MANUAL_REVIEW = "manual_review"
+    SKIPPED       = "skipped"
+    RETRY_QUEUED  = "retry_queued"
+    COMPLETED     = "completed"
 
 
 class GrowthStage(str, Enum):
@@ -137,6 +140,14 @@ class CropRecord(BaseModel):
         self.last_fertilizer_type = event.fertilizer_type
         self.status = CropStatus.DOSED
 
+    def record_manual_review(self, event: DoseEvent):
+        """Record an interrupted or flow-failed pour for manual review; never auto-retry."""
+        self.doses_applied.append(event)
+        self.total_dose_ml += event.dose_ml
+        self.last_dosed_at = event.timestamp
+        self.last_fertilizer_type = event.fertilizer_type
+        self.status = CropStatus.MANUAL_REVIEW
+
     def record_skip(self, reason: str = ""):
         if self.retry_count < self.max_retries:
             self.status = CropStatus.RETRY_QUEUED
@@ -236,11 +247,22 @@ class CropMemoryStore:
                     data_json,
                 ))
                 conn.commit()
-            # JSON file (atomic write)
+            # JSON file (strictly atomic write: write tmp + retry os.replace; never corrupt json_path)
             json_path = self.json_dir / f"{record.crop_id}.json"
-            tmp_path = json_path.with_suffix(".tmp")
-            tmp_path.write_text(record.model_dump_json(indent=2))
-            tmp_path.replace(json_path)
+            tmp_path = self.json_dir / f"{record.crop_id}.{threading.get_ident()}.tmp"
+            tmp_path.write_text(record.model_dump_json(indent=2), encoding="utf-8")
+            last_err: Optional[Exception] = None
+            for attempt in range(10):
+                try:
+                    os.replace(str(tmp_path), str(json_path))
+                    last_err = None
+                    break
+                except PermissionError as exc:
+                    last_err = exc
+                    time.sleep(0.015 * (attempt + 1))
+            if last_err is not None:
+                tmp_path.unlink(missing_ok=True)
+                raise last_err
 
     def get(self, crop_id: str) -> Optional[CropRecord]:
         """Retrieve one crop by ID."""

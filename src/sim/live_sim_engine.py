@@ -38,6 +38,7 @@ from src.memory import (
 from src.memory.field_map import FieldMap, MissionPlanner
 from src.brain import PomegranateKnowledgeBase
 from src.brain.decision_maker import EnhancedDecisionMaker
+from src.sim.sim_config import SimConfig, load_sim_config
 
 
 class LiveOrchardSimEngine:
@@ -48,22 +49,23 @@ class LiveOrchardSimEngine:
     T_POUR_MAX = 5.0
     T_RETRACT = 1.2
 
-    def __init__(self):
+    def __init__(self, config: Optional[SimConfig] = None):
+        self.config = config or load_sim_config()
         self.model_path = os.path.abspath("src/sim/models/full_field_orchard.xml")
-        weights = (
-            "models/phase3/best_phase3.pt"
-            if Path("models/phase3/best_phase3.pt").exists()
-            else "models/best.pt"
-        )
         self.detector = PomegranateVisionDetector(
-            weights_path=weights, confidence_threshold=0.70, nms_conf=0.22
+            weights_path=self.config.weights_path,
+            confidence_threshold=self.config.confidence_threshold,
+            nms_conf=self.config.nms_conf,
+            require_yolo=self.config.require_yolo,
         )
         self.kin = ArmKinematics()
         self.ibvs = EyeInHandVisualServo(tolerance_cm=5.0)
         self.tracker = TemporalTargetStabilizer(ema_alpha=0.28, max_jump_px=115.0)
         self.controller = FertilizerDosingController(db_path="output/dosing_audit_log.db")
         self.brain = LLMBrainSupervisor(
-            pump_flow_rate_ml_per_sec=250.0, backend="auto", ollama_model="qwen2.5:3b"
+            pump_flow_rate_ml_per_sec=self.config.pump_flow_rate_ml_per_sec,
+            backend="auto",
+            ollama_model="qwen2.5:3b",
         )
         self.safety = ROS2ActuatorBridge()
 
@@ -106,6 +108,9 @@ class LiveOrchardSimEngine:
         self._ibvs_aligned = False
         self._active_auth: Optional[DosingAuthorization] = None
         self._pour_started_at: Optional[float] = None
+        self._pumping_active: bool = False
+        self._poured_flow_ml: float = 0.0
+        self._pre_gates: List[Dict[str, Any]] = []
         self._mission_start_mono: Optional[float] = None
         self._mission_elapsed_s: float = 0.0
 
@@ -114,7 +119,7 @@ class LiveOrchardSimEngine:
         self.estop = False
         self.mode = "AUTO"  # AUTO | MANUAL
         self.camera_view = "FOLLOW"  # FOLLOW | OVERVIEW
-        self.dose_ml = 80.0
+        self.dose_ml = self.config.dose_ml
         self.command_text = "Pour 80 mL at the 12.5 cm root ring of every verified tree."
         self.manual_linear = 0.0  # -1..1
         self.manual_turn = 0.0    # -1..1
@@ -136,61 +141,6 @@ class LiveOrchardSimEngine:
         self.logs: List[str] = ["[SIM] 8-tree MuJoCo world ready (PAUSED). Click Start to begin."]
 
         self.reset_simulation(keep_running=False, clear_memory=False)
-
-    def _export_field_geojson_locked(self):
-        try:
-            out_dir = Path("output/field_maps")
-            out_dir.mkdir(parents=True, exist_ok=True)
-            crops = self.memory_store.get_all_by_field("F01")
-            geojson = self.field_map.to_geojson(crops)
-            import json as _json
-            (out_dir / "F01_map.geojson").write_text(
-                _json.dumps(geojson, indent=2), encoding="utf-8"
-            )
-        except Exception as e:
-            self._log(f"[MEM] GeoJSON export warning: {e}")
-
-    def _init_field_memory_locked(self, clear_existing: bool = False):
-        if clear_existing:
-            self.crop_registry.reset()
-        self.field_map = FieldMap.from_tree_positions(
-            "F01", self.tree_x_targets, row_y=0.72, row_id="R01"
-        )
-        existing = {c.crop_id: c for c in self.memory_store.get_all_by_field("F01")}
-        crop_ids: List[str] = []
-        for i, tx in enumerate(self.tree_x_targets):
-            pos = (round(tx + 0.2, 2), 0.72, 0.0)
-            matched = self.memory_store.find_nearest(pos, radius_m=0.50)
-            if matched is None:
-                matched = self.crop_registry.register_or_update(
-                    position_3d_m=pos,
-                    detections=[],
-                    frame_id=self._frame_seq,
-                    row_id="R01",
-                    confidence=0.85,
-                )
-                matched.status = CropStatus.QUEUED
-                matched.growth_stage = GrowthStage.FRUITING
-                self.memory_store.save(matched)
-            crop_ids.append(matched.crop_id)
-            if matched.status in (CropStatus.DOSED, CropStatus.COMPLETED):
-                self.tree_statuses[i] = "poured"
-                self.tree_doses[i] = matched.total_dose_ml
-                self.trees_poured += 1
-            elif matched.status == CropStatus.SKIPPED:
-                self.tree_statuses[i] = "skipped"
-                self.trees_skipped += 1
-        self.tree_crop_ids = crop_ids
-        self.field_map.rows[0].crop_ids = crop_ids
-        self.planner = MissionPlanner(self.field_map, self.memory_store)
-        self.planner.plan_mission("row_sequential")
-        self.active_crop_id = crop_ids[0] if crop_ids else None
-        self._last_agro_context = (
-            self.knowledge.build_context_for_slm(self.memory_store.get(self.active_crop_id))
-            if self.active_crop_id and self.memory_store.get(self.active_crop_id)
-            else ""
-        )
-        self._export_field_geojson_locked()
 
     @staticmethod
     def _default_gates() -> List[Dict[str, Any]]:
@@ -226,7 +176,7 @@ class LiveOrchardSimEngine:
         if len(self.audit_rows) > 30:
             self.audit_rows = self.audit_rows[:30]
 
-    def reset_simulation(self, keep_running: bool = False, clear_memory: bool = True):
+    def reset_simulation(self, keep_running: bool = False, clear_memory: bool = False):
         with self._lock:
             mujoco.mj_resetData(self.model, self.data)
             self.data.ctrl[4:10] = self.home_q
@@ -243,6 +193,10 @@ class LiveOrchardSimEngine:
             self.audit_rows = []
             self._active_auth = None
             self._pour_started_at = None
+            self._pumping_active = False
+            self._poured_flow_ml = 0.0
+            self._pre_gates = []
+            self._dosing_active = False
             self._ibvs_error_cm = 0.0
             self._ibvs_aligned = False
             self._mission_start_mono = time.monotonic() if keep_running else None
@@ -271,13 +225,24 @@ class LiveOrchardSimEngine:
                 self.running = False
                 self._log("[CTRL] Simulation PAUSED.")
             elif action == "estop":
+                was_pumping = self._pumping_active
+                delivered_ml = round(self._poured_flow_ml, 2)
                 self.estop = True
                 self.running = False
+                self._pumping_active = False
+                self._dosing_active = False
                 self.data.ctrl[0:4] = 0.0
                 self.data.ctrl[4:10] = self.home_q
                 self.phase = "E-STOP"
+                if was_pumping:
+                    self._mark_manual_review_locked(
+                        delivered_ml=delivered_ml,
+                        outcome="INTERRUPTED",
+                        reason="Interrupted by safety stop during pour",
+                    )
                 self._active_auth = None
-                self._log("[SAFETY] EMERGENCY STOP TRIGGERED — Arm retracted, wheels locked.")
+                self._poured_flow_ml = 0.0
+                self._log("[SAFETY] EMERGENCY STOP TRIGGERED — Arm retracted, pump & wheels stopped.")
             elif action == "reset":
                 pass  # handled outside lock
             elif action == "mode":
@@ -310,7 +275,7 @@ class LiveOrchardSimEngine:
                 self._log("[MANUAL] Retracting arm to home pose.")
 
         if action == "reset":
-            clear_mem = bool(kwargs.get("clear_memory", True))
+            clear_mem = bool(kwargs.get("clear_memory", False))
             self.reset_simulation(keep_running=False, clear_memory=clear_mem)
         return self.get_state()
 
@@ -349,10 +314,18 @@ class LiveOrchardSimEngine:
                 matched.growth_stage = GrowthStage.FRUITING
                 self.memory_store.save(matched)
             crop_ids.append(matched.crop_id)
+            if matched.status == CropStatus.IN_PROGRESS:
+                # Never auto-retry an interrupted in-progress pour after crash/reset
+                matched.status = CropStatus.MANUAL_REVIEW
+                self.memory_store.save(matched)
             if matched.status in (CropStatus.DOSED, CropStatus.COMPLETED):
                 self.tree_statuses[i] = "poured"
                 self.tree_doses[i] = matched.total_dose_ml
                 self.trees_poured += 1
+            elif matched.status == CropStatus.MANUAL_REVIEW:
+                self.tree_statuses[i] = "manual_review"
+                self.tree_doses[i] = matched.total_dose_ml
+                self.trees_skipped += 1
             elif matched.status == CropStatus.SKIPPED:
                 self.tree_statuses[i] = "skipped"
                 self.trees_skipped += 1
@@ -383,12 +356,49 @@ class LiveOrchardSimEngine:
         )
 
     def _measure_tool_tip_error_cm_locked(self) -> float:
+        """Measure real MuJoCo tool_tip Euclidean error in cm.
+        Phase 1 note: uses ground-truth tree target coordinates until Phase 2 depth lifting.
+        """
         if self.site_tool_tip >= 0 and self.tree_idx < len(self.tree_x_targets):
             tip = self.data.site_xpos[self.site_tool_tip]
-            # Target ring is 12.5 cm rover-side of trunk at (tx + 0.2, 0.72, 0.08)
+            # Phase 1 ground-truth target ring: 12.5 cm rover-side of trunk at (tx + 0.2, 0.72, 0.08)
             target = np.array([self.tree_x_targets[self.tree_idx] + 0.20, 0.595, 0.22], dtype=np.float64)
             return round(float(np.linalg.norm(tip - target) * 100.0), 2)
         return self._ibvs_error_cm
+
+    def _mark_manual_review_locked(self, delivered_ml: float, outcome: str, reason: str):
+        """Mark active crop MANUAL_REVIEW with delivered flow; never auto-retry."""
+        cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
+        if self.tree_idx < len(self.tree_statuses):
+            self.tree_statuses[self.tree_idx] = "manual_review"
+            self.tree_doses[self.tree_idx] = delivered_ml
+        self.trees_skipped += 1
+        self.gate_summary = "MANUAL REVIEW"
+        if cid:
+            crec = self.memory_store.get(cid)
+            if crec:
+                stage_str = crec.growth_stage.value
+                fert = self.knowledge.get_recommended_fertilizer(stage_str)
+                crec.record_manual_review(DoseEvent(
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                    dose_ml=round(delivered_ml, 2),
+                    fertilizer_type=fert,
+                    outcome=outcome,
+                    gates_passed=self.gate_summary,
+                    ibvs_error_cm=self._ibvs_error_cm,
+                    s2_confidence=self._active_auth.confidence_score if self._active_auth else self.last_conf,
+                    s2_reasoning=reason,
+                    growth_stage_at_dose=stage_str,
+                ))
+                self.memory_store.save(crec)
+            if self.planner:
+                self.planner.mark_outcome(cid, "MANUAL_REVIEW", reason)
+            self._export_field_geojson_locked()
+        self._add_audit_row(
+            self.tree_idx + 1, "Manual Review", delivered_ml, self._ibvs_error_cm,
+            outcome, self._active_auth.confidence_score if self._active_auth else self.last_conf,
+        )
+        self._log(f"[REVIEW] {cid or f'Tree #{self.tree_idx + 1}'}: {reason} (delivered {delivered_ml:.1f} mL).")
 
     def get_state(self) -> Dict[str, Any]:
         with self._lock:
@@ -502,10 +512,18 @@ class LiveOrchardSimEngine:
                         cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
                         self.active_crop_id = cid
                         crec = self.memory_store.get(cid) if cid else None
-                        if crec and (crec.status in (CropStatus.DOSED, CropStatus.COMPLETED) or crec.was_dosed_today()):
-                            self.tree_statuses[self.tree_idx] = "poured"
-                            self.tree_doses[self.tree_idx] = crec.total_dose_ml
-                            self._log(f"[MEMORY] {cid} already dosed — skipping repeat visit.")
+                        if crec and (crec.status in (CropStatus.DOSED, CropStatus.COMPLETED, CropStatus.MANUAL_REVIEW, CropStatus.IN_PROGRESS) or crec.was_dosed_today()):
+                            if crec.status == CropStatus.IN_PROGRESS:
+                                crec.status = CropStatus.MANUAL_REVIEW
+                                self.memory_store.save(crec)
+                            if crec.status == CropStatus.MANUAL_REVIEW:
+                                self.tree_statuses[self.tree_idx] = "manual_review"
+                                self.tree_doses[self.tree_idx] = crec.total_dose_ml
+                                self._log(f"[MEMORY] {cid} marked MANUAL_REVIEW — skipping auto-pour.")
+                            else:
+                                self.tree_statuses[self.tree_idx] = "poured"
+                                self.tree_doses[self.tree_idx] = crec.total_dose_ml
+                                self._log(f"[MEMORY] {cid} already dosed — skipping repeat visit.")
                             self.tree_idx += 1
                             self.phase_timer = 0
                         else:
@@ -551,58 +569,70 @@ class LiveOrchardSimEngine:
                             self._last_agro_context = self.knowledge.build_context_for_slm(crec)
 
                         vision_for_s2 = self._last_vision
-                        if vision_for_s2 is None or not vision_for_s2.is_pomegranate:
-                            # Synthetic MuJoCo tree visual proxy when synthetic sphere leaves don't trigger YOLO
-                            vision_for_s2 = CropDetectionResult(
-                                is_pomegranate=True,
-                                confidence=max(0.84, self.last_conf),
-                                species_name="Pomegranate (Punica granatum)",
-                                trunk_base_pixel=(420, 390),
-                                target_3d_offset_m=(0.0, 0.72, -0.35),
-                                canopy_bounding_box=(260, 180, 220, 260),
-                                soil_contact_point=(420, 420),
-                                inference_ms=self.last_s1_ms,
+                        has_trunk_base = (
+                            vision_for_s2 is not None
+                            and any(d.class_name == "trunk_base" for d in vision_for_s2.all_detections)
+                        )
+                        if vision_for_s2 is None or not vision_for_s2.is_pomegranate or not has_trunk_base:
+                            reason = (
+                                "No pomegranate detected by System 1"
+                                if (vision_for_s2 is None or not vision_for_s2.is_pomegranate)
+                                else "No trunk_base detected by System 1"
                             )
-                        intent = OperatorIntent(
-                            command_text=self.command_text,
-                            target_crop="pomegranate",
-                            dose_volume_ml=self.dose_ml,
-                            min_confidence=0.80,
-                        )
-                        field_ctx = self.memory_store.get_field_summary("F01")
-                        auth = self.decision_maker.evaluate(
-                            intent,
-                            vision_for_s2,
-                            crop_record=crec,
-                            field_context=field_ctx,
-                            frame_id=self._frame_seq,
-                        )
-                        # Align tree_id binding to integer tree index for sim gate checks
-                        auth.tree_id = self.tree_idx + 1
-                        self._active_auth = auth
-                        if auth.is_valid(tree_id=self.tree_idx + 1, ttl_s=6.0):
-                            self.phase = "EXTEND_POUR"
-                            self.phase_timer = 0
-                            self._pour_started_at = None
-                        else:
+                            gate_tag = "NO DETECTION" if "pomegranate" in reason else "NO TRUNK BASE"
                             self.trees_skipped += 1
                             self.tree_statuses[self.tree_idx] = "skipped"
+                            self.gate_summary = gate_tag
                             if cid and self.planner:
-                                self.planner.mark_outcome(cid, "REJECTED", auth.decision_reasoning)
+                                self.planner.mark_outcome(cid, "LOW_CONF", reason)
                                 self._export_field_geojson_locked()
-                            self._add_audit_row(self.tree_idx + 1, "Skipped", 0.0, self._ibvs_error_cm, "S2 reject", auth.confidence_score)
-                            self.controller.log_outcome("Unverified", auth.confidence_score, 0.0, 0.0, status="REJECTED")
-                            self._log(f"[SKIP] {cid or f'Tree #{self.tree_idx + 1}'}: {auth.decision_reasoning}")
+                            self._add_audit_row(self.tree_idx + 1, "Skipped", 0.0, self._ibvs_error_cm, gate_tag, self.last_conf)
+                            self.controller.log_outcome("Unverified", self.last_conf, 0.0, 0.0, status="NO_DETECTION")
+                            self._log(f"[SKIP] {cid or f'Tree #{self.tree_idx + 1}'}: {reason} — no pour.")
                             self.phase = "RETRACT"
                             self.phase_timer = 0
+                        else:
+                            intent = OperatorIntent(
+                                command_text=self.command_text,
+                                target_crop="pomegranate",
+                                dose_volume_ml=self.dose_ml,
+                                min_confidence=0.80,
+                            )
+                            field_ctx = self.memory_store.get_field_summary("F01")
+                            auth = self.decision_maker.evaluate(
+                                intent,
+                                vision_for_s2,
+                                crop_record=crec,
+                                field_context=field_ctx,
+                                frame_id=self._frame_seq,
+                            )
+                            # Align tree_id binding to integer tree index for sim gate checks
+                            auth.tree_id = self.tree_idx + 1
+                            self._active_auth = auth
+                            if auth.is_valid(tree_id=self.tree_idx + 1, ttl_s=6.0):
+                                self.phase = "EXTEND_POUR"
+                                self.phase_timer = 0
+                                self._pour_started_at = None
+                                self._pumping_active = False
+                                self._poured_flow_ml = 0.0
+                            else:
+                                self.trees_skipped += 1
+                                self.tree_statuses[self.tree_idx] = "skipped"
+                                if cid and self.planner:
+                                    self.planner.mark_outcome(cid, "REJECTED", auth.decision_reasoning)
+                                    self._export_field_geojson_locked()
+                                self._add_audit_row(self.tree_idx + 1, "Skipped", 0.0, self._ibvs_error_cm, "S2 reject", auth.confidence_score)
+                                self.controller.log_outcome("Unverified", auth.confidence_score, 0.0, 0.0, status="REJECTED")
+                                self._log(f"[SKIP] {cid or f'Tree #{self.tree_idx + 1}'}: {auth.decision_reasoning}")
+                                self.phase = "RETRACT"
+                                self.phase_timer = 0
                 elif self.phase == "EXTEND_POUR":
                     self.data.ctrl[0:4] = 0.0
                     target_px = self._last_vision.trunk_base_pixel if self._last_vision is not None else (420, 390)
                     ibvs_res = self.ibvs.step(self.data.ctrl[4:10], target_px, (480, 640))
                     self.data.ctrl[4:10] = ibvs_res["next_q"]
-                    # Blend pixel servo residual with real MuJoCo tool-tip distance
-                    tip_err_cm = self._measure_tool_tip_error_cm_locked()
-                    self._ibvs_error_cm = round(min(ibvs_res["error_cm"], tip_err_cm) if t_sec > 0.8 else tip_err_cm, 2)
+                    # Gate 2: always use real MuJoCo tool_tip Euclidean error (never min with pixel error)
+                    self._ibvs_error_cm = self._measure_tool_tip_error_cm_locked()
                     self._ibvs_aligned = self._ibvs_error_cm <= 5.0
 
                     self.gate_details[1] = {
@@ -611,69 +641,117 @@ class LiveOrchardSimEngine:
                         "detail": f"{self._ibvs_error_cm:.1f} ≤ 5.0 cm",
                     }
 
-                    if self._ibvs_aligned and t_sec >= self.T_POUR_MIN:
-                        dosing_active = True
-                        if self._pour_started_at is None:
-                            self._pour_started_at = t_sec
-                        pour_frac = min(1.0, (t_sec - self._pour_started_at) / 1.5)
-                        delivered_ml = round(self.dose_ml * pour_frac, 1)
-                        self.gate_details[2] = {
-                            "id": "G3", "label": "Flow verified",
-                            "state": "active" if pour_frac < 1.0 else "ok",
-                            "detail": f"{delivered_ml:.0f} / {self.dose_ml:.0f} mL",
-                        }
-                        if t_sec - self._pour_started_at >= 1.5:
-                            tel = self._compute_rover_telemetry_locked()
-                            tel.nozzle_error_cm = self._ibvs_error_cm
-                            tel.measured_flow_ml = round(self.dose_ml * float(np.random.uniform(0.985, 1.015)), 1)
-                            res = self.safety.dispatch(
-                                authorized=True,
-                                dose_volume_ml=self.dose_ml,
-                                pulse_duration_s=round(self.dose_ml / 250.0, 2),
-                                arm_plan={
-                                    "strategy": "STANDOFF_ANGLED_JET",
-                                    "pour_target_3d_m": [0.0, 0.72, -0.35],
-                                    "nozzle_pitch_rad": -0.85,
-                                },
-                                ik_joints=self.data.ctrl[4:10].tolist(),
-                                telemetry=tel,
-                                actuation_fn=(lambda: self.controller.execute_liquid_dose(self._active_auth, simulate_delay=False)),
+                    arm_plan = {
+                        "strategy": "STANDOFF_ANGLED_JET",
+                        "pour_target_3d_m": [0.0, 0.72, -0.35],
+                        "nozzle_pitch_rad": -0.85,
+                    }
+
+                    if not self._pumping_active and self._ibvs_aligned and t_sec >= self.T_POUR_MIN:
+                        tel = self._compute_rover_telemetry_locked()
+                        tel.nozzle_error_cm = self._ibvs_error_cm
+                        is_auth = bool(self._active_auth is not None and self._active_auth.authorized)
+                        pre = self.safety.pre_pour_checks(
+                            authorized=is_auth,
+                            arm_plan=arm_plan,
+                            ik_joints=self.data.ctrl[4:10].tolist(),
+                            telemetry=tel,
+                        )
+                        if pre["safe_abort"]:
+                            self.trees_skipped += 1
+                            self.tree_statuses[self.tree_idx] = "skipped"
+                            self.gate_summary = "PRE-CHECK FAIL"
+                            cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
+                            if cid and self.planner:
+                                self.planner.mark_outcome(cid, "REJECTED", "Pre-pour safety gate failed")
+                                self._export_field_geojson_locked()
+                            self._add_audit_row(
+                                self.tree_idx + 1, "Skipped", 0.0, self._ibvs_error_cm,
+                                "Pre-check fail", self._active_auth.confidence_score if self._active_auth else self.last_conf,
                             )
-                            passed_cnt = sum(1 for g in res["gates"] if g["passed"])
-                            self.gate_summary = f"{passed_cnt}/4 PASS"
-                            self.trees_poured += 1
-                            self.tree_statuses[self.tree_idx] = "poured"
-                            self.tree_doses[self.tree_idx] = tel.measured_flow_ml
+                            self._log(f"[ABORT] {cid or f'Tree #{self.tree_idx + 1}'}: Pre-pour safety gate failed.")
+                            self.phase = "RETRACT"
+                            self.phase_timer = 0
+                        else:
+                            # Persist IN_PROGRESS before pump starts
                             cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
                             if cid:
                                 crec = self.memory_store.get(cid)
                                 if crec:
-                                    stage_str = crec.growth_stage.value
-                                    fert = self.knowledge.get_recommended_fertilizer(stage_str)
-                                    crec.record_dose(DoseEvent(
-                                        timestamp=datetime.now(timezone.utc).isoformat(),
-                                        dose_ml=tel.measured_flow_ml,
-                                        fertilizer_type=fert,
-                                        outcome="COMPLETED",
-                                        gates_passed=f"{passed_cnt}/4",
-                                        ibvs_error_cm=self._ibvs_error_cm,
-                                        s2_confidence=self._active_auth.confidence_score if self._active_auth else self.last_conf,
-                                        s2_reasoning=self._active_auth.decision_reasoning if self._active_auth else "",
-                                        growth_stage_at_dose=stage_str,
-                                    ))
+                                    crec.status = CropStatus.IN_PROGRESS
                                     self.memory_store.save(crec)
-                                if self.planner:
-                                    self.planner.mark_outcome(cid, "DOSED")
-                                self._export_field_geojson_locked()
-                            self._add_audit_row(
-                                self.tree_idx + 1, "Completed", tel.measured_flow_ml,
-                                self._ibvs_error_cm, f"{passed_cnt}/4",
-                                self._active_auth.confidence_score if self._active_auth else self.last_conf,
+                            self._pre_gates = pre["gates"]
+                            self._pumping_active = True
+                            self._pour_started_at = t_sec
+                            self._poured_flow_ml = 0.0
+
+                    if self._pumping_active:
+                        dosing_active = True
+                        step_ml = self.config.pump_flow_rate_ml_per_sec / self.SIM_HZ
+                        self._poured_flow_ml = min(self.dose_ml, self._poured_flow_ml + step_ml)
+                        self.gate_details[2] = {
+                            "id": "G3", "label": "Flow verified",
+                            "state": "active" if self._poured_flow_ml < self.dose_ml else "ok",
+                            "detail": f"{self._poured_flow_ml:.0f} / {self.dose_ml:.0f} mL",
+                        }
+                        if self._poured_flow_ml >= self.dose_ml - 1e-6:
+                            self._pumping_active = False
+                            tel = self._compute_rover_telemetry_locked()
+                            tel.nozzle_error_cm = self._ibvs_error_cm
+                            tel.measured_flow_ml = round(self._poured_flow_ml, 2)
+                            actuation = self.controller.execute_liquid_dose(self._active_auth, simulate_delay=False)
+                            res = self.safety.post_pour_checks(
+                                pre_gates=self._pre_gates,
+                                dose_volume_ml=self.dose_ml,
+                                pulse_duration_s=round(self.dose_ml / self.config.pump_flow_rate_ml_per_sec, 2),
+                                arm_plan=arm_plan,
+                                ik_joints=self.data.ctrl[4:10].tolist(),
+                                telemetry=tel,
+                                actuation=actuation,
                             )
-                            self._log(f"[POUR] {cid or f'Tree #{self.tree_idx + 1}'}: {tel.measured_flow_ml:.1f} mL @ 12.5cm (err {self._ibvs_error_cm:.1f}cm).")
+                            passed_cnt = sum(1 for g in res["gates"] if g["passed"])
+                            all_passed = (not res["safe_abort"]) and all(g["passed"] for g in res["gates"])
+                            if all_passed:
+                                self.gate_summary = f"{passed_cnt}/4 PASS"
+                                self.trees_poured += 1
+                                self.tree_statuses[self.tree_idx] = "poured"
+                                self.tree_doses[self.tree_idx] = tel.measured_flow_ml
+                                cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
+                                if cid:
+                                    crec = self.memory_store.get(cid)
+                                    if crec:
+                                        stage_str = crec.growth_stage.value
+                                        fert = self.knowledge.get_recommended_fertilizer(stage_str)
+                                        crec.record_dose(DoseEvent(
+                                            timestamp=datetime.now(timezone.utc).isoformat(),
+                                            dose_ml=tel.measured_flow_ml,
+                                            fertilizer_type=fert,
+                                            outcome="COMPLETED",
+                                            gates_passed=f"{passed_cnt}/4",
+                                            ibvs_error_cm=self._ibvs_error_cm,
+                                            s2_confidence=self._active_auth.confidence_score if self._active_auth else self.last_conf,
+                                            s2_reasoning=self._active_auth.decision_reasoning if self._active_auth else "",
+                                            growth_stage_at_dose=stage_str,
+                                        ))
+                                        self.memory_store.save(crec)
+                                    if self.planner:
+                                        self.planner.mark_outcome(cid, "DOSED")
+                                    self._export_field_geojson_locked()
+                                self._add_audit_row(
+                                    self.tree_idx + 1, "Completed", tel.measured_flow_ml,
+                                    self._ibvs_error_cm, f"{passed_cnt}/4",
+                                    self._active_auth.confidence_score if self._active_auth else self.last_conf,
+                                )
+                                self._log(f"[POUR] {cid or f'Tree #{self.tree_idx + 1}'}: {tel.measured_flow_ml:.1f} mL @ 12.5cm (err {self._ibvs_error_cm:.1f}cm).")
+                            else:
+                                self._mark_manual_review_locked(
+                                    delivered_ml=tel.measured_flow_ml,
+                                    outcome="GATE3_FAIL",
+                                    reason="Post-pour Gate 3 failed after pump started",
+                                )
                             self.phase = "RETRACT"
                             self.phase_timer = 0
-                    elif t_sec >= self.T_POUR_MAX and not self._ibvs_aligned:
+                    elif not self._pumping_active and t_sec >= self.T_POUR_MAX and not self._ibvs_aligned:
                         self.trees_skipped += 1
                         self.tree_statuses[self.tree_idx] = "skipped"
                         self.gate_summary = "G2 FAIL"

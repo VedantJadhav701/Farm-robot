@@ -229,7 +229,8 @@ class ROS2ActuatorBridge:
         g4 = self.retract_arm()
         gates.append(g4)
 
-        state = "COMPLETED_SAFE" if g3["passed"] else "SAFE_ABORT_PUMP_FAULT"
+        all_ok = bool(g3["passed"] and g4["passed"])
+        state = "COMPLETED_SAFE" if all_ok else ("SAFE_ABORT_PUMP_FAULT" if not g3["passed"] else "SAFE_ABORT_RETRACT_FAIL")
         frame = HardwareActuationFrame(
             timestamp_unix=round(time.time(), 3),
             rover_stop=True,
@@ -239,10 +240,108 @@ class ROS2ActuatorBridge:
             nozzle_pitch_rad=float(arm_plan["nozzle_pitch_rad"]),
             pour_target_3d_m=list(arm_plan["pour_target_3d_m"]),
             valve_open_ms=int(round(pulse_duration_s * 1000)),
-            dose_volume_ml=float(dose_volume_ml) if g3["passed"] else 0.0,
-            safety_authorized=g3["passed"],
+            dose_volume_ml=float(dose_volume_ml) if all_ok else 0.0,
+            safety_authorized=all_ok,
             safety_state=state,
             retract_verified=g4["passed"],
         )
         self._publish(frame)
-        return {"frame": asdict(frame), "gates": gates, "actuation": actuation, "safe_abort": not g3["passed"]}
+        return {"frame": asdict(frame), "gates": gates, "actuation": actuation, "safe_abort": not all_ok}
+
+    def pre_pour_checks(
+        self,
+        authorized: bool,
+        arm_plan: Optional[dict],
+        ik_joints: Optional[List[float]],
+        telemetry: Optional[SafetyTelemetry] = None,
+    ) -> Dict[str, Any]:
+        """Run pre-pump safety checks (authorization + Gate 1 stability + Gate 2 alignment)."""
+        tel = telemetry or SafetyTelemetry()
+        gates: List[Dict[str, Any]] = []
+        if not authorized or arm_plan is None or ik_joints is None:
+            frame = HardwareActuationFrame(
+                timestamp_unix=round(time.time(), 3),
+                rover_stop=False,
+                cmd_vel_linear_mps=0.35,
+                arm_strategy="STOWED",
+                joint_angles_rad=list(HOME_JOINTS_RAD),
+                nozzle_pitch_rad=-1.57,
+                pour_target_3d_m=[0.0, 0.0, 0.0],
+                valve_open_ms=0,
+                dose_volume_ml=0.0,
+                safety_authorized=False,
+                safety_state="SAFE_ABORT_UNVERIFIED",
+                retract_verified=True,
+            )
+            self._publish(frame)
+            return {"frame": asdict(frame), "gates": gates, "safe_abort": True}
+
+        g1 = self.check_base_stability(tel)
+        gates.append(g1)
+        if not g1["passed"]:
+            g4 = self.retract_arm()
+            gates.append(g4)
+            frame = HardwareActuationFrame(
+                timestamp_unix=round(time.time(), 3),
+                rover_stop=True, cmd_vel_linear_mps=0.0,
+                arm_strategy="STOWED", joint_angles_rad=list(HOME_JOINTS_RAD),
+                nozzle_pitch_rad=-1.57, pour_target_3d_m=[0.0, 0.0, 0.0],
+                valve_open_ms=0, dose_volume_ml=0.0, safety_authorized=False,
+                safety_state="SAFE_ABORT_UNSTABLE", retract_verified=True,
+            )
+            self._publish(frame)
+            return {"frame": asdict(frame), "gates": gates, "safe_abort": True}
+
+        g2 = self.confirm_nozzle_alignment(tel)
+        gates.append(g2)
+        if not g2["passed"]:
+            g4 = self.retract_arm()
+            gates.append(g4)
+            frame = HardwareActuationFrame(
+                timestamp_unix=round(time.time(), 3),
+                rover_stop=True, cmd_vel_linear_mps=0.0,
+                arm_strategy=arm_plan["strategy"], joint_angles_rad=list(HOME_JOINTS_RAD),
+                nozzle_pitch_rad=-1.57, pour_target_3d_m=list(arm_plan["pour_target_3d_m"]),
+                valve_open_ms=0, dose_volume_ml=0.0, safety_authorized=False,
+                safety_state="SAFE_ABORT_OUT_OF_TOLERANCE", retract_verified=True,
+            )
+            self._publish(frame)
+            return {"frame": asdict(frame), "gates": gates, "safe_abort": True}
+
+        return {"frame": None, "gates": gates, "safe_abort": False}
+
+    def post_pour_checks(
+        self,
+        pre_gates: List[Dict[str, Any]],
+        dose_volume_ml: float,
+        pulse_duration_s: float,
+        arm_plan: dict,
+        ik_joints: List[float],
+        telemetry: SafetyTelemetry,
+        actuation: Any = None,
+    ) -> Dict[str, Any]:
+        """Run post-pump Gate 3 (flow/valve) and Gate 4 (arm retract) checks."""
+        gates = list(pre_gates)
+        g3 = self.verify_delivery_and_valve(dose_volume_ml, telemetry)
+        gates.append(g3)
+        g4 = self.retract_arm()
+        gates.append(g4)
+
+        all_ok = bool(g3["passed"] and g4["passed"])
+        state = "COMPLETED_SAFE" if all_ok else ("SAFE_ABORT_PUMP_FAULT" if not g3["passed"] else "SAFE_ABORT_RETRACT_FAIL")
+        frame = HardwareActuationFrame(
+            timestamp_unix=round(time.time(), 3),
+            rover_stop=True,
+            cmd_vel_linear_mps=0.0,
+            arm_strategy=arm_plan["strategy"],
+            joint_angles_rad=ik_joints,
+            nozzle_pitch_rad=float(arm_plan["nozzle_pitch_rad"]),
+            pour_target_3d_m=list(arm_plan["pour_target_3d_m"]),
+            valve_open_ms=int(round(pulse_duration_s * 1000)),
+            dose_volume_ml=float(dose_volume_ml) if all_ok else 0.0,
+            safety_authorized=all_ok,
+            safety_state=state,
+            retract_verified=g4["passed"],
+        )
+        self._publish(frame)
+        return {"frame": asdict(frame), "gates": gates, "actuation": actuation, "safe_abort": not all_ok}

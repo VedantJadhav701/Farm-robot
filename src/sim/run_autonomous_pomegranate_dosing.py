@@ -20,19 +20,11 @@ from src.perception.pomegranate_detector import PomegranateVisionDetector
 from src.api.llm_brain import LLMBrainSupervisor
 from src.control.async_dual_brain import AsyncDualBrainRunner
 from src.control.fertilizer_controller import FertilizerDosingController
-
-
-def load_real_orchard_sensor_feed() -> np.ndarray:
-    """Load a real PG-YOLO-Dataset orchard frame for realistic sensor-in-the-loop."""
-    samples = sorted(Path("data/real_test_samples/pomegranate").glob("*.jpg"))
-    if samples:
-        img = cv2.imread(str(samples[0]))
-        if img is not None:
-            return img
-    return np.zeros((720, 1280, 3), dtype=np.uint8)
+from src.sim.sim_config import load_sim_config
 
 
 def main():
+    cfg = load_sim_config()
     model_path = os.path.abspath("src/sim/models/orchard_mobile_manipulator.xml")
     output_video_path = os.path.abspath("output/autonomous_pomegranate_dosing_simulation.mp4")
 
@@ -41,8 +33,13 @@ def main():
     data = mujoco.MjData(model)
 
     # 1. Initialize Real Trained System 1 + System 2 + Async Runner
-    detector = PomegranateVisionDetector(weights_path="models/best.pt", confidence_threshold=0.70)
-    brain = LLMBrainSupervisor(pump_flow_rate_ml_per_sec=250.0, backend="auto", ollama_model="qwen2.5:3b")
+    detector = PomegranateVisionDetector(
+        weights_path=cfg.weights_path,
+        confidence_threshold=cfg.confidence_threshold,
+        nms_conf=cfg.nms_conf,
+        require_yolo=cfg.require_yolo,
+    )
+    brain = LLMBrainSupervisor(pump_flow_rate_ml_per_sec=cfg.pump_flow_rate_ml_per_sec, backend="auto", ollama_model="qwen2.5:3b")
     controller = FertilizerDosingController(db_path="output/dosing_audit_log.db")
 
     operator_command = "Traverse Row 04, verify pomegranate trees, and dispense 80 mL bio-fertilizer directly at root base."
@@ -50,9 +47,8 @@ def main():
     print(f"[System 2 ({brain.backend})] Parsed Intent: crop={intent.target_crop}, dose={intent.dose_volume_ml} mL, min_conf={intent.min_confidence}")
 
     runner = AsyncDualBrainRunner(detector, brain, intent, system2_interval_sec=1.0)
-    # Warmup CUDA kernel
-    real_orchard_frame = load_real_orchard_sensor_feed()
-    _ = detector.analyze_crop_image(real_orchard_frame)
+    # Warmup CUDA kernel with blank simulated frame
+    _ = detector.analyze_crop_image(np.zeros((720, 1280, 3), dtype=np.uint8))
 
     width, height = 1280, 720
     renderer = mujoco.Renderer(model, height, width)
@@ -99,9 +95,8 @@ def main():
         frame_rgb = renderer.render()
         frame_bgr = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR)
 
-        # Feed real orchard camera frame during tree inspection window (2.0s - 5.8s), MuJoCo view otherwise
-        sensor_frame = real_orchard_frame if (2.0 <= sim_time < 5.8) else frame_bgr
-        vision, auth = runner.step(sensor_frame)
+        # Always feed the simulated MuJoCo camera frame (never a saved photo)
+        vision, auth = runner.step(frame_bgr)
         if auth is not None:
             latest_auth = auth
             if auth.authorized:
