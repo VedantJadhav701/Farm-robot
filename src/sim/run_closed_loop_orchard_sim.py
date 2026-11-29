@@ -206,6 +206,9 @@ def main():
 
         for _ in range(sim_steps_per_frame):
             mujoco.mj_step(model, data)
+            if not (np.all(np.isfinite(data.qpos)) and np.all(np.isfinite(data.qvel))) or float(np.max(np.abs(data.qvel))) > 100.0:
+                out.release()
+                raise RuntimeError(f"MuJoCo simulation instability detected at t={data.time:.4f}s")
 
         # Annotate Onboard Cam (Right Panel)
         vision.trunk_base_pixel = t_state["stabilized_px"]

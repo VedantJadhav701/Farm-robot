@@ -20,6 +20,7 @@ from src.perception.pomegranate_detector import PomegranateVisionDetector
 from src.api.llm_brain import LLMBrainSupervisor
 from src.control.async_dual_brain import AsyncDualBrainRunner
 from src.control.fertilizer_controller import FertilizerDosingController
+from src.control.kinematics import ArmKinematics
 from src.sim.sim_config import load_sim_config
 
 
@@ -31,6 +32,11 @@ def main():
     print(f"Loading 3D Orchard Physics Model: {model_path}")
     model = mujoco.MjModel.from_xml_path(model_path)
     data = mujoco.MjData(model)
+    kin = ArmKinematics()
+    data.ctrl[4:10] = kin.home_q
+    # Settle rover onto ground before driving so wheels/arm do not impulse-collide
+    for _ in range(50):
+        mujoco.mj_step(model, data)
 
     # 1. Initialize Real Trained System 1 + System 2 + Async Runner
     detector = PomegranateVisionDetector(
@@ -72,7 +78,7 @@ def main():
 
         if sim_time < 2.0:
             mission_phase = "NAVIGATING INTER-ROW (0.35 m/s)"
-            data.ctrl[0:4] = 3.0
+            data.ctrl[0:4] = 0.35
         elif 2.0 <= sim_time < 3.8:
             data.ctrl[0:4] = 0.0
             mission_phase = "ASYNC DUAL-BRAIN VERIFYING CROP..."
@@ -85,11 +91,14 @@ def main():
                 controller.execute_liquid_dose(latest_auth)
                 dosing_completed = True
             mission_phase = "DOSING COMPLETE - ADVANCING TO NEXT TREE"
-            data.ctrl[0:4] = 3.0
+            data.ctrl[0:4] = 0.35
 
         sim_steps = int((1.0 / fps) / model.opt.timestep)
         for _ in range(sim_steps):
             mujoco.mj_step(model, data)
+            if not (np.all(np.isfinite(data.qpos)) and np.all(np.isfinite(data.qvel))) or float(np.max(np.abs(data.qvel))) > 100.0:
+                out.release()
+                raise RuntimeError(f"MuJoCo simulation instability detected at t={data.time:.4f}s")
 
         renderer.update_scene(data, camera=cam_id)
         frame_rgb = renderer.render()

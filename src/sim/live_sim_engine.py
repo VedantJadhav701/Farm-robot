@@ -44,6 +44,9 @@ from src.sim.sim_config import SimConfig, load_sim_config
 class LiveOrchardSimEngine:
     SIM_HZ = 30.0
     DRIVE_CTRL = 0.25
+    T_BRAKE_MAX = 3.0
+    BRAKE_SETTLE_TICKS = 5
+    STALL_TICKS_MAX = 90
     T_VERIFY = 1.5
     T_POUR_MIN = 2.0
     T_POUR_MAX = 5.0
@@ -104,8 +107,11 @@ class LiveOrchardSimEngine:
         self._frame_seq = 0
         self._last_vision = None
         self._dosing_active = False
-        self._ibvs_error_cm = 0.0
+        self._ibvs_error_cm: Optional[float] = None
         self._ibvs_aligned = False
+        self._brake_settled_ticks = 0
+        self._stall_ticks = 0
+        self._arm_extended = False
         self._active_auth: Optional[DosingAuthorization] = None
         self._pour_started_at: Optional[float] = None
         self._pumping_active: bool = False
@@ -163,13 +169,13 @@ class LiveOrchardSimEngine:
         if len(self.logs) > 24:
             self.logs = self.logs[-24:]
 
-    def _add_audit_row(self, tree_id: int, outcome: str, dose_ml: float, servo_cm: float, gates: str, s2_conf: float):
+    def _add_audit_row(self, tree_id: int, outcome: str, dose_ml: float, servo_cm: Optional[float], gates: str, s2_conf: float):
         self.audit_rows.insert(0, {
             "time": datetime.now().strftime("%H:%M:%S"),
             "tree": tree_id,
             "outcome": outcome,
             "dose_ml": round(dose_ml, 1),
-            "servo_cm": round(servo_cm, 1),
+            "servo_cm": round(servo_cm, 1) if servo_cm is not None else None,
             "gates": gates,
             "s2_conf": round(s2_conf, 2),
         })
@@ -197,8 +203,11 @@ class LiveOrchardSimEngine:
             self._poured_flow_ml = 0.0
             self._pre_gates = []
             self._dosing_active = False
-            self._ibvs_error_cm = 0.0
+            self._ibvs_error_cm = None
             self._ibvs_aligned = False
+            self._brake_settled_ticks = 0
+            self._stall_ticks = 0
+            self._arm_extended = False
             self._mission_start_mono = time.monotonic() if keep_running else None
             self._mission_elapsed_s = 0.0
             self.estop = False
@@ -350,13 +359,13 @@ class LiveOrchardSimEngine:
             rover_speed_mps=round(speed, 3),
             imu_roll_deg=round(roll_deg, 2),
             imu_pitch_deg=round(pitch_deg, 2),
-            nozzle_error_cm=round(self._ibvs_error_cm, 2),
+            nozzle_error_cm=round(self._ibvs_error_cm, 2) if self._ibvs_error_cm is not None else None,
             measured_flow_ml=None,
             valve_closed_confirmed=True,
         )
 
-    def _measure_tool_tip_error_cm_locked(self) -> float:
-        """Measure real MuJoCo tool_tip Euclidean error in cm.
+    def _measure_tool_tip_error_cm_locked(self) -> Optional[float]:
+        """Measure real MuJoCo tool_tip Euclidean error in cm, or None if unmeasured.
         Phase 1 note: uses ground-truth tree target coordinates until Phase 2 depth lifting.
         """
         if self.site_tool_tip >= 0 and self.tree_idx < len(self.tree_x_targets):
@@ -364,7 +373,7 @@ class LiveOrchardSimEngine:
             # Phase 1 ground-truth target ring: 12.5 cm rover-side of trunk at (tx + 0.2, 0.72, 0.08)
             target = np.array([self.tree_x_targets[self.tree_idx] + 0.20, 0.595, 0.22], dtype=np.float64)
             return round(float(np.linalg.norm(tip - target) * 100.0), 2)
-        return self._ibvs_error_cm
+        return None
 
     def _mark_manual_review_locked(self, delivered_ml: float, outcome: str, reason: str):
         """Mark active crop MANUAL_REVIEW with delivered flow; never auto-retry."""
@@ -385,7 +394,7 @@ class LiveOrchardSimEngine:
                     fertilizer_type=fert,
                     outcome=outcome,
                     gates_passed=self.gate_summary,
-                    ibvs_error_cm=self._ibvs_error_cm,
+                    ibvs_error_cm=self._ibvs_error_cm if self._ibvs_error_cm is not None else -1.0,
                     s2_confidence=self._active_auth.confidence_score if self._active_auth else self.last_conf,
                     s2_reasoning=reason,
                     growth_stage_at_dose=stage_str,
@@ -531,16 +540,60 @@ class LiveOrchardSimEngine:
                             if crec and crec.status != CropStatus.APPROACHING:
                                 crec.status = CropStatus.APPROACHING
                                 self.memory_store.save(crec)
-                            if rover_x < self.tree_x_targets[self.tree_idx]:
-                                self.data.ctrl[0:4] = self.DRIVE_CTRL
+                            target_x = self.tree_x_targets[self.tree_idx]
+                            dist_rem = target_x - rover_x
+                            if dist_rem > 0.0:
+                                vx = float(self.data.qvel[0])
+                                rover_y = float(self.data.qpos[1])
+                                qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
+                                yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
+                                v_target = 0.65 if dist_rem > 0.45 else 0.25
+                                throttle = float(np.clip(0.8 * (v_target - vx) + 0.18, -0.4, 0.75))
+                                # Cascade lane-keeping toward y=0.0, yaw=0.0 (avoid drifting into ridges/grass)
+                                yaw_des = float(np.clip(-0.8 * rover_y, -0.35, 0.35))
+                                steer = float(np.clip(2.2 * (yaw - yaw_des), -0.45, 0.45))
+                                left_cmd = float(np.clip(throttle + steer, -0.9, 0.9))
+                                right_cmd = float(np.clip(throttle - steer, -0.9, 0.9))
+                                self.data.ctrl[0] = left_cmd
+                                self.data.ctrl[2] = left_cmd
+                                self.data.ctrl[1] = right_cmd
+                                self.data.ctrl[3] = right_cmd
+                                if abs(vx) < 0.02:
+                                    self._stall_ticks += 1
+                                    if self._stall_ticks >= self.STALL_TICKS_MAX:
+                                        self.data.ctrl[0:4] = 0.0
+                                        self.phase = "STALL_FAULT"
+                                        self.running = False
+                                        self._log(
+                                            f"[STALL] x={rover_x:.3f} y={rover_y:.3f} vx={vx:.3f} "
+                                            f"ctrl={left_cmd:.2f}/{right_cmd:.2f} ncon={self.data.ncon}"
+                                        )
+                                else:
+                                    self._stall_ticks = 0
                             else:
-                                self.data.ctrl[0:4] = -0.4 * self.DRIVE_CTRL if self.data.qvel[0] > 0.05 else 0.0
-                                self.phase = "VERIFY"
+                                self._stall_ticks = 0
+                                self._brake_settled_ticks = 0
+                                self.phase = "BRAKE"
                                 self.phase_timer = 0
                                 self._active_auth = None
                     else:
                         self.data.ctrl[0:4] = 0.0
                         self.phase = "FIELD COMPLETE"
+                elif self.phase == "BRAKE":
+                    self.data.ctrl[4:10] = self.home_q
+                    vx = float(self.data.qvel[0])
+                    speed = float(np.hypot(self.data.qvel[0], self.data.qvel[1]))
+                    brake_cmd = float(np.clip(-2.5 * vx, -0.8, 0.8)) if abs(vx) > 0.01 else 0.0
+                    self.data.ctrl[0:4] = brake_cmd
+                    if speed <= 0.02:
+                        self._brake_settled_ticks += 1
+                    else:
+                        self._brake_settled_ticks = 0
+                    if self._brake_settled_ticks >= self.BRAKE_SETTLE_TICKS or t_sec >= self.T_BRAKE_MAX:
+                        self.data.ctrl[0:4] = 0.0
+                        self.phase = "VERIFY"
+                        self.phase_timer = 0
+                        self._active_auth = None
                 elif self.phase == "VERIFY":
                     self.data.ctrl[0:4] = 0.0
                     tel = self._compute_rover_telemetry_locked()
@@ -627,18 +680,19 @@ class LiveOrchardSimEngine:
                                 self.phase = "RETRACT"
                                 self.phase_timer = 0
                 elif self.phase == "EXTEND_POUR":
+                    self._arm_extended = True
                     self.data.ctrl[0:4] = 0.0
                     target_px = self._last_vision.trunk_base_pixel if self._last_vision is not None else (420, 390)
                     ibvs_res = self.ibvs.step(self.data.ctrl[4:10], target_px, (480, 640))
                     self.data.ctrl[4:10] = ibvs_res["next_q"]
                     # Gate 2: always use real MuJoCo tool_tip Euclidean error (never min with pixel error)
                     self._ibvs_error_cm = self._measure_tool_tip_error_cm_locked()
-                    self._ibvs_aligned = self._ibvs_error_cm <= 5.0
+                    self._ibvs_aligned = (self._ibvs_error_cm is not None) and (self._ibvs_error_cm <= 5.0)
 
                     self.gate_details[1] = {
                         "id": "G2", "label": "Nozzle aligned",
-                        "state": "ok" if self._ibvs_aligned else "active",
-                        "detail": f"{self._ibvs_error_cm:.1f} ≤ 5.0 cm",
+                        "state": "ok" if self._ibvs_aligned else ("bad" if self._ibvs_error_cm is None else "active"),
+                        "detail": f"{self._ibvs_error_cm:.1f} ≤ 5.0 cm" if self._ibvs_error_cm is not None else "unmeasured",
                     }
 
                     arm_plan = {
@@ -767,15 +821,18 @@ class LiveOrchardSimEngine:
                             "Pomegranate (Punica granatum)", self.last_conf, 0.0, 0.0,
                             status="SKIPPED_NO_CONVERGE",
                         )
-                        self._log(f"[SKIP] {cid or f'Tree #{self.tree_idx + 1}'}: Servo did not converge ({self._ibvs_error_cm:.1f}cm).")
+                        err_str = f"{self._ibvs_error_cm:.1f}cm" if self._ibvs_error_cm is not None else "None"
+                        self._log(f"[SKIP] {cid or f'Tree #{self.tree_idx + 1}'}: Servo did not converge ({err_str}).")
                         self.phase = "RETRACT"
                         self.phase_timer = 0
                 elif self.phase == "RETRACT":
                     self.data.ctrl[0:4] = 0.0
                     t = min(1.0, t_sec / self.T_RETRACT)
-                    self.data.ctrl[4:10] = (1.0 - t) * self.pour_arm_q + t * self.home_q
+                    start_q = self.pour_arm_q if self._arm_extended else self.home_q
+                    self.data.ctrl[4:10] = (1.0 - t) * start_q + t * self.home_q
                     self.gate_details[3] = {"id": "G4", "label": "Arm retracted", "state": "active" if t < 1.0 else "ok", "detail": "stowing" if t < 1.0 else "stowed"}
                     if t_sec >= self.T_RETRACT:
+                        self._arm_extended = False
                         self.tree_idx += 1
                         self.tracker.reset_lock()
                         self._active_auth = None
@@ -804,6 +861,11 @@ class LiveOrchardSimEngine:
 
             for _ in range(15):  # 30 ms physics step
                 mujoco.mj_step(self.model, self.data)
+                if not (np.all(np.isfinite(self.data.qpos)) and np.all(np.isfinite(self.data.qvel))) or float(np.max(np.abs(self.data.qvel))) > 100.0:
+                    self.running = False
+                    self.estop = True
+                    self.phase = "INSTABILITY_FAULT"
+                    raise RuntimeError(f"MuJoCo simulation instability detected at t={self.data.time:.4f}s")
 
         # Render onboard crop sensor + main 3D view (create WGL Renderer on worker thread)
         if self.renderer is None:

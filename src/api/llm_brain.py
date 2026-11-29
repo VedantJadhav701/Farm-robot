@@ -111,7 +111,12 @@ class LLMBrainSupervisor:
             if self._check_ollama():
                 return "ollama"
 
-        # 3. Deterministic fallback
+        # 3. Deterministic fallback — never silent
+        logger.warning(
+            "[System 2] Neither 'transformers' nor 'ollama' backend is available "
+            "(requested=%s). Falling back to 'rule_fallback'.",
+            requested,
+        )
         return "rule_fallback"
 
     def _init_hf(self, model_path: str) -> bool:

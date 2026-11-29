@@ -127,11 +127,6 @@ def inspect_and_authorize(
     execute_actuation: bool = Form(default=True),
     use_depth_3d: bool = Form(default=True),
     include_images: bool = Form(default=False),
-    imu_roll_deg: float = Form(default=0.8),
-    imu_pitch_deg: float = Form(default=-0.5),
-    nozzle_error_cm: float = Form(default=1.4),
-    measured_flow_ml: Optional[float] = Form(default=None),
-    valve_closed_confirmed: bool = Form(default=True),
 ):
     s = get_components()
     raw = file.file.read()
@@ -171,13 +166,15 @@ def inspect_and_authorize(
             "obstacles": obs_info,
         }
 
+    # Hardware/pump sensor telemetry must NEVER come from HTTP request parameters.
+    # Without a live hardware sensor bus attached, unmeasured fields stay None so gates fail safely.
     tel = SafetyTelemetry(
         rover_speed_mps=0.0,
-        imu_roll_deg=imu_roll_deg,
-        imu_pitch_deg=imu_pitch_deg,
-        nozzle_error_cm=nozzle_error_cm,
-        measured_flow_ml=measured_flow_ml,
-        valve_closed_confirmed=valve_closed_confirmed,
+        imu_roll_deg=0.0,
+        imu_pitch_deg=0.0,
+        nozzle_error_cm=None,
+        measured_flow_ml=None,
+        valve_closed_confirmed=False,
     )
     actuation_fn = (
         (lambda: s["controller"].execute_liquid_dose(decision))

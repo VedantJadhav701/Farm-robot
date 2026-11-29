@@ -26,7 +26,7 @@ class SafetyTelemetry:
     rover_speed_mps: float = 0.0
     imu_roll_deg: float = 0.8
     imu_pitch_deg: float = -0.5
-    nozzle_error_cm: float = 1.4
+    nozzle_error_cm: Optional[float] = None
     measured_flow_ml: Optional[float] = None
     valve_closed_confirmed: bool = True
     max_tilt_deg: float = 12.0
@@ -94,6 +94,14 @@ class ROS2ActuatorBridge:
     # ── Gate 2: Post-Move Pre-Spray Proximity/Visual Check ──────────────────
     @staticmethod
     def confirm_nozzle_alignment(tel: SafetyTelemetry) -> Dict[str, Any]:
+        if tel.nozzle_error_cm is None:
+            return {
+                "gate": "2_pre_spray_confirmation",
+                "passed": False,
+                "nozzle_error_cm": None,
+                "tolerance_cm": tel.max_nozzle_err_cm,
+                "reason": "NO_TOOL_POSITION: nozzle_error_cm is unmeasured (None)",
+            }
         ok = tel.nozzle_error_cm <= tel.max_nozzle_err_cm
         return {
             "gate": "2_pre_spray_confirmation",

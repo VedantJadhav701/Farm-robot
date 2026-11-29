@@ -306,3 +306,45 @@ def test_locked_json_file_atomic_retry_and_no_corruption(tmp_path, monkeypatch):
         store.save(rec)
     assert json_path.read_text(encoding="utf-8") == original_text.replace('"fruit_count_estimate": 0', '"fruit_count_estimate": 12')
     assert not list((tmp_path / "crop_records").glob("*.tmp"))
+
+
+def test_unmeasured_telemetry_is_none_and_fails_gates(tmp_path):
+    tel = SafetyTelemetry()
+    assert tel.nozzle_error_cm is None
+    assert tel.measured_flow_ml is None
+
+    g2 = ROS2ActuatorBridge.confirm_nozzle_alignment(tel)
+    assert g2["passed"] is False
+    assert g2["nozzle_error_cm"] is None
+
+    g3 = ROS2ActuatorBridge.verify_delivery_and_valve(80.0, tel)
+    assert g3["passed"] is False
+    assert g3["measured_ml"] is None
+
+    eng = _make_isolated_engine(tmp_path)
+    assert eng._ibvs_error_cm is None
+    eng.site_tool_tip = -1
+    assert eng._measure_tool_tip_error_cm_locked() is None
+
+
+def test_brake_settles_before_verify(tmp_path):
+    eng = _make_isolated_engine(tmp_path)
+    eng.mode = "AUTO"
+    eng.running = True
+    eng.phase = "DRIVE"
+    eng.data.qpos[0] = eng.tree_x_targets[0] + 0.01
+    eng.data.qvel[0] = 0.45
+
+    with eng._lock:
+        eng._render_one_frame_locked(step_physics=True)
+    assert eng.phase == "BRAKE"
+
+    # Run until BRAKE transitions to VERIFY; speed must be <= 0.02 m/s
+    for _ in range(120):
+        with eng._lock:
+            eng._render_one_frame_locked(step_physics=True)
+            if eng.phase == "VERIFY":
+                speed = float(np.hypot(eng.data.qvel[0], eng.data.qvel[1]))
+                assert speed <= 0.02
+                break
+    assert eng.phase == "VERIFY"
