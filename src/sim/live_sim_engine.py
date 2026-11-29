@@ -64,7 +64,7 @@ class LiveOrchardSimEngine:
     def __init__(self, config: Optional[SimConfig] = None):
         self.config = config or load_sim_config()
         seeded_path = Path(f"output/orchard_seed_{self.config.world_seed}.xml")
-        generate_orchard_xml(
+        self._world_info = generate_orchard_xml(
             str(seeded_path),
             seed=self.config.world_seed,
             n_rows=self.config.n_rows,
@@ -72,6 +72,11 @@ class LiveOrchardSimEngine:
             row_spacing_m=self.config.row_spacing_m,
             tree_spacing_m=self.config.tree_spacing_m,
         )
+        try:
+            import subprocess as _sp
+            self._git_commit = _sp.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
+        except Exception:
+            self._git_commit = "unknown"
         self.model_path = str(seeded_path.resolve())
         self.detector = PomegranateVisionDetector(
             weights_path=self.config.weights_path,
@@ -112,6 +117,7 @@ class LiveOrchardSimEngine:
         self._uncertain_skipped_tracks: set[int] = set()
         self._handled_crop_ids: set[str] = set()
         self._handled_positions: List[Tuple[float, float]] = []
+        self._last_skip_reason: str = ""
         self.home_q = self.kin.home_q.copy()
         self.pour_arm_q = np.array([1.45, 0.95, -0.55, 0.0, -0.45, 0.0], dtype=np.float64)
 
@@ -174,7 +180,7 @@ class LiveOrchardSimEngine:
         self.audit_rows: List[Dict[str, Any]] = []
         self.last_conf = 0.0
         self.last_s1_ms = 0.0
-        self.logs: List[str] = ["[SIM] 8-tree MuJoCo world ready (PAUSED). Click Start to begin."]
+        self.logs: List[str] = [f"[SIM] {self.config.n_rows}x{self.config.trees_per_row} MuJoCo world (seed={self.config.world_seed}) ready (PAUSED). Click Start to begin."]
 
         self.reset_simulation(keep_running=False, clear_memory=False)
 
@@ -195,6 +201,8 @@ class LiveOrchardSimEngine:
         self._thread.start()
 
     def _log(self, msg: str):
+        if "[SKIP" in msg:
+            self._last_skip_reason = msg
         self.logs.append(msg)
         if len(self.logs) > 24:
             self.logs = self.logs[-24:]
@@ -256,6 +264,7 @@ class LiveOrchardSimEngine:
             self._uncertain_skipped_tracks.clear()
             self._handled_crop_ids.clear()
             self._handled_positions.clear()
+            self._last_skip_reason = ""
             self._mission_start_mono = time.monotonic() if keep_running else None
             self._mission_elapsed_s = 0.0
             self.estop = False
@@ -264,7 +273,7 @@ class LiveOrchardSimEngine:
             self.manual_arm_pour = False
             self.running = keep_running
             self._init_field_memory_locked(clear_existing=clear_memory)
-            self._log("[SIM] Field reset to Row Start (x=0.0m, 8 trees queued in CropMemory).")
+            self._log(f"[SIM] Field reset to Row Start (x=0.0m, seed={self.config.world_seed}, {self.config.n_rows}x{self.config.trees_per_row}).")
             if self._thread is not None and threading.current_thread() is self._thread:
                 self._render_one_frame_locked(step_physics=False)
 
@@ -457,11 +466,49 @@ class LiveOrchardSimEngine:
         with self._jpeg_lock:
             return self._latest_onboard_jpeg
 
+    def get_scene_descriptor(self) -> Dict[str, Any]:
+        """Static MuJoCo world geometry & metadata for the 3D digital twin."""
+        trees = []
+        obstacles = []
+        for o in self._world_info.get("objects", []):
+            if o.kind == "pomegranate_tree":
+                trees.append({
+                    "id": o.obj_id,
+                    "row_id": o.row_id,
+                    "x": round(o.pos_m[0], 4),
+                    "y": round(o.pos_m[1], 4),
+                    "z": round(o.pos_m[2], 4),
+                    "trunk_base": [round(v, 4) for v in o.trunk_base_m],
+                    "trunk_radius": round(o.trunk_radius_m, 4),
+                    "fruits": [[round(v, 4) for v in fp] for fp in o.fruit_positions_m],
+                })
+            else:
+                obstacles.append({
+                    "id": o.obj_id,
+                    "kind": o.kind,
+                    "x": round(o.pos_m[0], 4),
+                    "y": round(o.pos_m[1], 4),
+                    "z": round(o.pos_m[2], 4),
+                })
+        return {
+            "commit": self._git_commit,
+            "world_seed": self.config.world_seed,
+            "weights_path": self.config.weights_path,
+            "n_rows": self.config.n_rows,
+            "trees_per_row": self.config.trees_per_row,
+            "row_spacing_m": self.config.row_spacing_m,
+            "tree_spacing_m": self.config.tree_spacing_m,
+            "stage": "Phase 2A-v3",
+            "pouring_verified": False,
+            "trees": trees,
+            "obstacles": obstacles,
+        }
+
     def get_3d_telemetry(self) -> Dict[str, Any]:
         with self._lock:
             qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
             yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
-            joints = [round(float(v), 4) for v in self.data.ctrl[4:10]]
+            joints = [round(float(v), 4) for v in self.data.qpos[11:17]]
             crops_list = self.memory_store.get_all_by_field("F01")
             trees = []
             for i, crec in enumerate(crops_list):
@@ -490,7 +537,24 @@ class LiveOrchardSimEngine:
                 "valid_for_s": round(max(0.0, 5.0 - (time.monotonic() - auth.issued_at)), 1) if auth else 0.0,
                 "frame_id": auth.frame_id if auth else self._frame_seq,
             }
+            brain_tracks = [
+                {
+                    "track_id": t.track_id,
+                    "trunk_xyz": [round(v, 3) for v in t.trunk_xyz_m],
+                    "has_fruit": t.has_fruit_evidence,
+                    "max_conf": round(t.max_trunk_conf, 3),
+                    "skipped_uncertain": t.track_id in self._uncertain_skipped_tracks,
+                }
+                for t in self._evidence_tracker.tracks
+            ]
             return {
+                "commit": self._git_commit,
+                "world_seed": self.config.world_seed,
+                "weights_path": self.config.weights_path,
+                "n_rows": self.config.n_rows,
+                "trees_per_row": self.config.trees_per_row,
+                "stage": "Phase 2A-v3",
+                "pouring_verified": False,
                 "running": self.running,
                 "estop": self.estop,
                 "mode": self.mode,
@@ -500,15 +564,24 @@ class LiveOrchardSimEngine:
                 "rover": [round(float(self.data.qpos[0]), 3), round(float(self.data.qpos[1]), 3), round(float(self.data.qpos[2]), 3), round(yaw, 4)],
                 "joints": joints,
                 "dosing_active": self._dosing_active,
+                "pumping_active": self._pumping_active,
+                "poured_flow_ml": round(self._poured_flow_ml, 2) if self._pumping_active or self._poured_flow_ml > 0 else None,
                 "dose_ml": self.dose_ml,
                 "ibvs_error_cm": self._ibvs_error_cm,
                 "ibvs_aligned": self._ibvs_aligned,
                 "current_tree": self.tree_idx + 1,
                 "active_crop_id": self.active_crop_id,
+                "last_skip_reason": self._last_skip_reason,
+                "brain_overlays": {
+                    "tracks": brain_tracks,
+                    "active_stop_x": round(self._active_stop_x, 3) if self._active_stop_x is not None else None,
+                    "pour_target_xyz": [round(v, 3) for v in self._last_linked_trunk_xyz] if self._last_linked_trunk_xyz is not None else None,
+                    "handled_positions": [[round(x, 3), round(y, 3)] for x, y in self._handled_positions],
+                },
                 "agro_context": self._last_agro_context,
                 "field_summary": self.memory_store.get_field_summary("F01"),
                 "mission_progress": self.planner.get_progress() if self.planner else {},
-                "total_trees": len(crops_list),
+                "total_trees": max(len(crops_list), self.config.n_rows * self.config.trees_per_row),
                 "trees_poured": self.trees_poured,
                 "trees_skipped": self.trees_skipped,
                 "gate_status": self.gate_summary,

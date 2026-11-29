@@ -274,6 +274,11 @@ def sim_state():
     return get_sim_engine().get_state()
 
 
+@app.get("/sim/scene")
+def sim_scene():
+    return get_sim_engine().get_scene_descriptor()
+
+
 @app.get("/sim/telemetry")
 def sim_telemetry():
     return get_sim_engine().get_3d_telemetry()

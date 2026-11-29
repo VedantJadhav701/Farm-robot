@@ -1,0 +1,10 @@
+{
+  "weights_path": "models/sim_yolo/best_sim_seg.pt",
+  "require_yolo": true,
+  "require_llm": true,
+  "confidence_threshold": 0.70,
+  "nms_conf": 0.22,
+  "world_seed": 355,
+  "n_rows": 1,
+  "trees_per_row": 20
+}
