@@ -1,0 +1,1 @@
+Drag to rotate, scroll or +/- to zoom. Detection is simulated.

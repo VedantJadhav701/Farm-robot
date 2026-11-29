@@ -332,7 +332,7 @@ def main():
     # Using yolo11s.pt or warm-start detect model so pose head isn't required for box-only labels
     from ultralytics import YOLO
     print("2) Fine-tuning separate simulation model -> models/sim_yolo/best_sim.pt...")
-    sim_model = YOLO("yolo11s.pt")
+    sim_model = YOLO("models/pretrained/yolo11s.pt")
     proj_dir = Path("runs/sim_yolo").resolve()
     sim_model.train(
         data=str(yaml_path),

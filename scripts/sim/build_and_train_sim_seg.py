@@ -215,7 +215,7 @@ def main():
 
     from ultralytics import YOLO
     print("Training YOLO11n-seg from clean start -> models/sim_yolo/best_sim_seg.pt...")
-    model = YOLO("yolo11n-seg.pt")
+    model = YOLO("models/pretrained/yolo11n-seg.pt")
     proj = Path("runs/sim_seg").resolve()
     model.train(
         data=str(yaml_path.resolve()),
