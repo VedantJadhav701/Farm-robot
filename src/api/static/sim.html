@@ -296,103 +296,189 @@
     const mjToThree = (mx, my, mz) => new THREE.Vector3(mx, mz, -my);
 
     let sceneMeta = null;
+    function seededRng(s) {
+      let x = (s % 2147483647) || 1;
+      return () => { x = (x * 16807) % 2147483647; return (x - 1) / 2147483646; };
+    }
+
     function buildWorldFromScene(sc) {
       sceneMeta = sc;
       worldGroup.clear();
       gtDebugGroup.clear();
+      const rng = seededRng((sc.world_seed || 1) + 77);
 
       const maxX = sc.trees_per_row * sc.tree_spacing_m + 6;
       const maxY = Math.max(1, sc.n_rows - 1) * sc.row_spacing_m + 4;
       const ground = new THREE.Mesh(
-        new THREE.PlaneGeometry(maxX + 24, maxY + 20),
-        new THREE.MeshStandardMaterial({ color: 0x7a5638, roughness: 0.95 })
+        new THREE.PlaneGeometry(maxX + 30, maxY + 24),
+        new THREE.MeshStandardMaterial({ color: 0x9e6e47, roughness: 0.95 })
       );
       ground.rotation.x = -Math.PI / 2;
       ground.position.set(maxX / 2 - 2, 0, -(maxY / 2 - 1));
       ground.receiveShadow = true;
       worldGroup.add(ground);
 
-      const bedMat = new THREE.MeshStandardMaterial({ color: 0x5c3d24, roughness: 0.95 });
-      const dripMat = new THREE.MeshStandardMaterial({ color: 0x1e242b, roughness: 0.6 });
+      // Soil & grass speckles (instanced for 60 FPS even on 100 trees)
+      const speckGeo = new THREE.DodecahedronGeometry(0.06, 0);
+      const speckMat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
+      const speckCount = Math.min(1800, sc.trees.length * 25);
+      const speckInst = new THREE.InstancedMesh(speckGeo, speckMat, speckCount);
+      const dm = new THREE.Matrix4();
+      const col = new THREE.Color();
+      for (let i = 0; i < speckCount; i++) {
+        const sx = -4 + rng() * (maxX + 6);
+        const sz = -(-3 + rng() * (maxY + 4));
+        const scx = 0.6 + rng() * 1.1;
+        dm.makeScale(scx, 0.35, scx);
+        dm.setPosition(sx, 0.012, sz);
+        speckInst.setMatrixAt(i, dm);
+        const isG = rng() > 0.7;
+        col.setRGB(isG ? 0.38 : 0.45, isG ? 0.46 : 0.31, isG ? 0.20 : 0.20);
+        speckInst.setColorAt(i, col);
+      }
+      speckInst.instanceMatrix.needsUpdate = true;
+      if (speckInst.instanceColor) speckInst.instanceColor.needsUpdate = true;
+      worldGroup.add(speckInst);
+
+      const bedMat = new THREE.MeshStandardMaterial({ color: 0x805436, roughness: 0.95 });
+      const dripMat = new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.6 });
       for (let r = 0; r < sc.n_rows; r++) {
         const ry = 0.85 + r * sc.row_spacing_m;
-        const bed = new THREE.Mesh(new THREE.BoxGeometry(maxX + 2, 0.09, 0.68), bedMat);
+        const bed = new THREE.Mesh(new THREE.BoxGeometry(maxX + 4, 0.09, 0.78), bedMat);
         bed.position.set(maxX / 2 - 1, 0.045, -ry);
         worldGroup.add(bed);
-        const drip = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, maxX + 2, 8), dripMat);
+        const drip = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, maxX + 4, 8), dripMat);
         drip.rotation.z = Math.PI / 2;
         drip.position.set(maxX / 2 - 1, 0.10, -(ry - 0.04));
         worldGroup.add(drip);
       }
 
-      const barkMat = new THREE.MeshStandardMaterial({ color: 0x543824, roughness: 0.9 });
-      const leafMat = new THREE.MeshStandardMaterial({ color: 0x267324, roughness: 0.85 });
-      const fruitMat = new THREE.MeshStandardMaterial({ color: 0xd91818, roughness: 0.35 });
-      const rockMat = new THREE.MeshStandardMaterial({ color: 0x7b7870, roughness: 0.9 });
-      const weedMat = new THREE.MeshStandardMaterial({ color: 0x628c28, roughness: 0.85 });
+      // Perimeter wooden orchard fence posts & wires
+      const postMat = new THREE.MeshStandardMaterial({ color: 0xbfb8a8, roughness: 0.9 });
+      const wireMat = new THREE.MeshStandardMaterial({ color: 0x4c4742, roughness: 0.7 });
+      const fYMin = -2.2, fYMax = Math.max(3.6, (sc.n_rows - 1) * sc.row_spacing_m + 3.6);
+      for (let fx = -2; fx <= maxX + 2; fx += 3.5) {
+        [fYMin, fYMax].forEach((fy) => {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.25, 8), postMat);
+          post.position.set(fx, 0.625, -fy);
+          worldGroup.add(post);
+        });
+      }
+      [fYMin, fYMax].forEach((fy) => {
+        [0.48, 1.05].forEach((fz) => {
+          const wire = new THREE.Mesh(new THREE.BoxGeometry(maxX + 4, 0.022, 0.022), wireMat);
+          wire.position.set(maxX / 2, fz, -fy);
+          worldGroup.add(wire);
+        });
+      });
+
+      const barkMat = new THREE.MeshStandardMaterial({ color: 0x573821, roughness: 0.9 });
+      const innerLeafMat = new THREE.MeshStandardMaterial({ color: 0x21541a, roughness: 0.88 });
+      const fruitMat = new THREE.MeshStandardMaterial({ color: 0xc70d14, roughness: 0.35 });
+      const calyxMat = new THREE.MeshStandardMaterial({ color: 0x8c140d, roughness: 0.6 });
+      const rockMat = new THREE.MeshStandardMaterial({ color: 0x8c8a80, roughness: 0.9 });
+      const weedMat = new THREE.MeshStandardMaterial({ color: 0x8cb82e, roughness: 0.85 });
       const gtMat = new THREE.MeshBasicMaterial({ color: 0xff00ff, wireframe: true });
+
+      // Instanced leaf clusters for lush canopies across 20 or 100 trees
+      const leavesPerTree = sc.trees.length > 40 ? 75 : 130;
+      const leafGeo = new THREE.DodecahedronGeometry(0.095, 0);
+      const leafInstMat = new THREE.MeshStandardMaterial({ roughness: 0.85 });
+      const leafInst = new THREE.InstancedMesh(leafGeo, leafInstMat, sc.trees.length * leavesPerTree);
+      let leafIdx = 0;
 
       sc.trees.forEach((tr) => {
         const g = new THREE.Group();
         g.position.set(tr.x, tr.z, -tr.y);
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(tr.trunk_radius * 0.85, tr.trunk_radius * 1.15, 0.52, 10), barkMat);
-        trunk.position.y = 0.26; g.add(trunk);
-        const stem2 = new THREE.Mesh(new THREE.CylinderGeometry(tr.trunk_radius * 0.6, tr.trunk_radius * 0.75, 0.48, 8), barkMat);
-        stem2.position.set(0.06, 0.28, 0.0); stem2.rotation.z = -0.25; g.add(stem2);
-        [[0, 0.68, 0, 0.32], [-0.12, 0.80, 0.06, 0.24], [0.13, 0.78, -0.05, 0.24]].forEach(([cx, cy, cz, cr]) => {
-          const can = new THREE.Mesh(new THREE.SphereGeometry(cr, 12, 10), leafMat);
-          can.position.set(cx, cy, cz); can.scale.set(1.05, 0.82, 1.0); g.add(can);
+        // Root collar + 3-branch multi-segment trunk
+        const collar = new THREE.Mesh(new THREE.CylinderGeometry(tr.trunk_radius * 1.25, tr.trunk_radius * 1.35, 0.06, 10), barkMat);
+        collar.position.y = 0.03; g.add(collar);
+        [0, 2.1, 4.2].forEach((ang) => {
+          const br = new THREE.Mesh(new THREE.CylinderGeometry(tr.trunk_radius * 0.55, tr.trunk_radius * 0.95, 0.58, 8), barkMat);
+          br.position.set(Math.cos(ang) * 0.04, 0.29, -Math.sin(ang) * 0.04);
+          br.rotation.z = -Math.cos(ang) * 0.16;
+          br.rotation.x = -Math.sin(ang) * 0.16;
+          g.add(br);
         });
+        const innerCan = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), innerLeafMat);
+        innerCan.position.set(0, 0.72, 0); innerCan.scale.set(1.05, 0.82, 1.05); g.add(innerCan);
+
+        for (let k = 0; k < leavesPerTree; k++) {
+          let lx, ly, lz, ll;
+          do { lx = rng() * 2 - 1; ly = rng() * 2 - 1; lz = rng() * 2 - 1; ll = Math.hypot(lx, ly, lz); } while (ll > 1 || ll < 0.25);
+          const q = (0.30 + rng() * 0.15) / ll;
+          dm.makeScale(0.8 + rng() * 0.6, 0.45 + rng() * 0.5, 0.8 + rng() * 0.6);
+          dm.setPosition(tr.x + lx * q, tr.z + 0.72 + lz * q * 0.75, -(tr.y + ly * q));
+          leafInst.setMatrixAt(leafIdx, dm);
+          const shade = 0.36 + rng() * 0.30;
+          col.setRGB(shade * 0.45, shade, shade * 0.20);
+          leafInst.setColorAt(leafIdx, col);
+          leafIdx++;
+        }
+
         (tr.fruits || []).forEach(([fx, fy, fz]) => {
-          const fr = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 10), fruitMat);
+          const fr = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 10), fruitMat);
           fr.position.set(fx - tr.x, fz - tr.z, -(fy - tr.y));
           g.add(fr);
+          const cal = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.025, 6), calyxMat);
+          cal.position.set(fx - tr.x, fz - tr.z + 0.048, -(fy - tr.y));
+          g.add(cal);
         });
         worldGroup.add(g);
 
-        // Debug GT marker (hidden by default)
         const gtBox = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.16), gtMat);
         gtBox.position.set(tr.trunk_base[0], tr.trunk_base[2] + 0.12, -tr.trunk_base[1]);
         gtDebugGroup.add(gtBox);
       });
+      leafInst.instanceMatrix.needsUpdate = true;
+      if (leafInst.instanceColor) leafInst.instanceColor.needsUpdate = true;
+      worldGroup.add(leafInst);
 
       (sc.obstacles || []).forEach((ob) => {
         const mesh = ob.kind === 'rock'
-          ? new THREE.Mesh(new THREE.DodecahedronGeometry(0.08, 0), rockMat)
-          : new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.14, 7), weedMat);
+          ? new THREE.Mesh(new THREE.DodecahedronGeometry(0.09, 0), rockMat)
+          : new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.16, 7), weedMat);
         mesh.position.set(ob.x, ob.z + 0.05, -ob.y);
         worldGroup.add(mesh);
       });
     }
 
-    // Whole Rover + 6-DOF Arm + Pump Stream (mirrors MuJoCo qpos)
+    // Yellow/Blue Agricultural Rover + Mast + Articulated Arm + Pump Droplets
     const roverGroup = new THREE.Group();
     scene.add(roverGroup);
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.90, 0.22, 0.56), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 }));
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.22, 0.60), new THREE.MeshStandardMaterial({ color: 0xfab814, roughness: 0.35 }));
     roverGroup.add(chassis);
-    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.28, 16), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35 }));
-    tank.rotation.x = Math.PI / 2; tank.position.set(-0.22, 0.24, 0); roverGroup.add(tank);
-    [[0.28, -0.02, -0.34], [0.28, -0.02, 0.34], [-0.28, -0.02, -0.34], [-0.28, -0.02, 0.34]].forEach(([wx, wy, wz]) => {
-      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.11, 18), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 }));
-      w.rotation.x = Math.PI / 2; w.position.set(wx, wy, wz); roverGroup.add(w);
+    const tank = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.44), new THREE.MeshStandardMaterial({ color: 0x3373cc, roughness: 0.35 }));
+    tank.position.set(-0.22, 0.23, 0); roverGroup.add(tank);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.48, 10), new THREE.MeshStandardMaterial({ color: 0x475569 }));
+    mast.position.set(0.35, 0.34, 0); roverGroup.add(mast);
+    const camHead = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.10, 0.22), new THREE.MeshStandardMaterial({ color: 0x14181f }));
+    camHead.position.set(0.35, 0.58, 0); roverGroup.add(camHead);
+    [[0.28, -0.02, -0.35], [0.28, -0.02, 0.35], [-0.28, -0.02, -0.35], [-0.28, -0.02, 0.35]].forEach(([wx, wy, wz]) => {
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.11, 18), new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.85 }));
+      tire.rotation.x = Math.PI / 2; tire.position.set(wx, wy, wz); roverGroup.add(tire);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.12, 12), new THREE.MeshStandardMaterial({ color: 0xb8c0cc }));
+      hub.rotation.x = Math.PI / 2; hub.position.set(wx, wy, wz); roverGroup.add(hub);
     });
 
     const armYaw = new THREE.Group(); armYaw.position.set(0.15, 0.18, 0); roverGroup.add(armYaw);
-    armYaw.add(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.14, 12), new THREE.MeshStandardMaterial({ color: 0x64748b })));
+    armYaw.add(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 12), new THREE.MeshStandardMaterial({ color: 0x40444d })));
     const armShoulder = new THREE.Group(); armShoulder.position.set(0, 0.15, 0); armYaw.add(armShoulder);
-    const l2 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.38, 12), new THREE.MeshStandardMaterial({ color: 0x94a3b8 }));
+    armShoulder.add(new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), new THREE.MeshStandardMaterial({ color: 0xfa731a })));
+    const l2 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.38, 12), new THREE.MeshStandardMaterial({ color: 0xd9dee6 }));
     l2.position.y = 0.19; armShoulder.add(l2);
     const armElbow = new THREE.Group(); armElbow.position.set(0, 0.38, 0); armShoulder.add(armElbow);
-    const l3 = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.35, 12), new THREE.MeshStandardMaterial({ color: 0xcbd5e1 }));
+    armElbow.add(new THREE.Mesh(new THREE.SphereGeometry(0.065, 12, 10), new THREE.MeshStandardMaterial({ color: 0xfa731a })));
+    const l3 = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.35, 12), new THREE.MeshStandardMaterial({ color: 0xd9dee6 }));
     l3.rotation.z = -Math.PI / 2; l3.position.x = 0.175; armElbow.add(l3);
     const armWrist = new THREE.Group(); armWrist.position.set(0.35, 0, 0); armElbow.add(armWrist);
-    const nozzle = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.08, 10), new THREE.MeshStandardMaterial({ color: 0xf59e0b }));
-    nozzle.position.set(0.12, -0.05, 0); nozzle.rotation.x = Math.PI; armWrist.add(nozzle);
+    const nozzle = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 10), new THREE.MeshStandardMaterial({ color: 0x1a99e6 }));
+    nozzle.position.set(0.12, -0.02, 0); armWrist.add(nozzle);
     const pumpJet = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.006, 0.028, 0.35, 10),
-      new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.78 })
+      new THREE.CylinderGeometry(0.008, 0.032, 0.35, 10),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 })
     );
-    pumpJet.position.set(0.12, -0.24, 0); pumpJet.visible = false; armWrist.add(pumpJet);
+    pumpJet.position.set(0.12, -0.22, 0); pumpJet.visible = false; armWrist.add(pumpJet);
 
     let camMode = 'FOLLOW';
     let camDistScale = 1.0;
