@@ -89,10 +89,12 @@ class LLMBrainSupervisor:
         ollama_model: str = "qwen2.5:3b",
         ollama_url: str = "http://localhost:11434/api/generate",
         hf_model_or_adapter: Optional[str] = None,
+        require_llm: bool = False,
     ):
         self.flow_rate_ml_s = pump_flow_rate_ml_per_sec
         self.ollama_model = ollama_model
         self.ollama_url = ollama_url
+        self.require_llm = require_llm
         self.hf_pipe = None
         self.backend = self._resolve_backend(backend, hf_model_or_adapter)
 
@@ -111,7 +113,12 @@ class LLMBrainSupervisor:
             if self._check_ollama():
                 return "ollama"
 
-        # 3. Deterministic fallback — never silent
+        # 3. Deterministic fallback — forbidden when require_llm=True (simulation/production)
+        if self.require_llm or requested not in ("auto", "rule_fallback"):
+            raise RuntimeError(
+                f"Required System 2 LLM backend is unavailable (requested={requested}). "
+                "rule_fallback is disabled in simulation; start Ollama or provide an HF model."
+            )
         logger.warning(
             "[System 2] Neither 'transformers' nor 'ollama' backend is available "
             "(requested=%s). Falling back to 'rule_fallback'.",
@@ -141,7 +148,7 @@ class LLMBrainSupervisor:
         try:
             tags_url = self.ollama_url.replace("/api/generate", "/api/tags")
             req = urllib.request.Request(tags_url, method="GET")
-            with urllib.request.urlopen(req, timeout=1.0) as resp:
+            with urllib.request.urlopen(req, timeout=2.5) as resp:
                 return resp.status == 200
         except Exception:
             return False

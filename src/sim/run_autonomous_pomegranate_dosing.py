@@ -45,7 +45,12 @@ def main():
         nms_conf=cfg.nms_conf,
         require_yolo=cfg.require_yolo,
     )
-    brain = LLMBrainSupervisor(pump_flow_rate_ml_per_sec=cfg.pump_flow_rate_ml_per_sec, backend="auto", ollama_model="qwen2.5:3b")
+    brain = LLMBrainSupervisor(
+        pump_flow_rate_ml_per_sec=cfg.pump_flow_rate_ml_per_sec,
+        backend="auto",
+        ollama_model="qwen2.5:3b",
+        require_llm=cfg.require_llm,
+    )
     controller = FertilizerDosingController(db_path="output/dosing_audit_log.db")
 
     operator_command = "Traverse Row 04, verify pomegranate trees, and dispense 80 mL bio-fertilizer directly at root base."

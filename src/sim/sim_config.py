@@ -20,10 +20,14 @@ DEFAULT_SIM_WEIGHTS_PATH = "models/phase4_v2/best_phase4_v2.pt"
 class SimConfig:
     weights_path: str = DEFAULT_SIM_WEIGHTS_PATH
     require_yolo: bool = True
+    require_llm: bool = True
     confidence_threshold: float = 0.70
     nms_conf: float = 0.22
     dose_ml: float = 80.0
     pump_flow_rate_ml_per_sec: float = 250.0
+    dedup_radius_m: float = 0.60
+    world_seed: int = 42
+    use_seeded_world: bool = False
 
 
 def load_sim_config(config_path: Optional[str] = None) -> SimConfig:

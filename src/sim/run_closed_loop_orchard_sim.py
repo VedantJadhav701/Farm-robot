@@ -49,7 +49,12 @@ def main():
     depth = MonocularDepthLocalizer()
     kin = ArmKinematics()
     tracker = TemporalTargetStabilizer(ema_alpha=0.28, max_jump_px=115.0)
-    brain = LLMBrainSupervisor(pump_flow_rate_ml_per_sec=250.0, backend="rule_fallback")
+    brain = LLMBrainSupervisor(
+        pump_flow_rate_ml_per_sec=cfg.pump_flow_rate_ml_per_sec,
+        backend="auto",
+        ollama_model="qwen2.5:3b",
+        require_llm=cfg.require_llm,
+    )
     controller = FertilizerDosingController(db_path="output/closed_loop_sim_audit.db")
     safety = ROS2ActuatorBridge()
 
