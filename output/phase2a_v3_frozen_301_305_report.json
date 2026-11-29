@@ -1,0 +1,348 @@
+{
+  "seeds": [
+    {
+      "seed": 301,
+      "runtime_s": 93.85,
+      "peak_memory_mb": 92.56,
+      "clean": {
+        "trunk_found": 100,
+        "fruit_evidence_found": 91,
+        "correctly_linked": 90,
+        "stopped": 90,
+        "base_hidden_count": 4,
+        "wrong_tree_targets": 0,
+        "distractor_targets": 0,
+        "misses": {
+          "no_fruit_on_tree": 0,
+          "fruit_outside_frame": 0,
+          "fruit_occluded": 4,
+          "fruit_low_confidence": 6,
+          "trunk_miss": 0,
+          "linking_rejection": 0
+        },
+        "err_3d_cm": {
+          "mean_cm": 1.26,
+          "median_cm": 1.01,
+          "p95_cm": 2.89,
+          "max_cm": 4.87,
+          "n": 90
+        }
+      },
+      "noisy": {
+        "trunk_found": 100,
+        "fruit_evidence_found": 91,
+        "correctly_linked": 90,
+        "stopped": 90,
+        "base_hidden_count": 4,
+        "wrong_tree_targets": 0,
+        "distractor_targets": 0,
+        "misses": {
+          "no_fruit_on_tree": 0,
+          "fruit_outside_frame": 0,
+          "fruit_occluded": 4,
+          "fruit_low_confidence": 6,
+          "trunk_miss": 0,
+          "linking_rejection": 0
+        },
+        "err_3d_cm": {
+          "mean_cm": 1.02,
+          "median_cm": 0.77,
+          "p95_cm": 2.83,
+          "max_cm": 5.24,
+          "n": 90
+        }
+      }
+    },
+    {
+      "seed": 302,
+      "runtime_s": 75.91,
+      "peak_memory_mb": 28.83,
+      "clean": {
+        "trunk_found": 100,
+        "fruit_evidence_found": 80,
+        "correctly_linked": 77,
+        "stopped": 77,
+        "base_hidden_count": 3,
+        "wrong_tree_targets": 0,
+        "distractor_targets": 0,
+        "misses": {
+          "no_fruit_on_tree": 0,
+          "fruit_outside_frame": 0,
+          "fruit_occluded": 12,
+          "fruit_low_confidence": 11,
+          "trunk_miss": 0,
+          "linking_rejection": 0
+        },
+        "err_3d_cm": {
+          "mean_cm": 1.43,
+          "median_cm": 1.12,
+          "p95_cm": 3.24,
+          "max_cm": 5.25,
+          "n": 77
+        }
+      },
+      "noisy": {
+        "trunk_found": 100,
+        "fruit_evidence_found": 80,
+        "correctly_linked": 77,
+        "stopped": 77,
+        "base_hidden_count": 2,
+        "wrong_tree_targets": 0,
+        "distractor_targets": 0,
+        "misses": {
+          "no_fruit_on_tree": 0,
+          "fruit_outside_frame": 0,
+          "fruit_occluded": 12,
+          "fruit_low_confidence": 11,
+          "trunk_miss": 0,
+          "linking_rejection": 0
+        },
+        "err_3d_cm": {
+          "mean_cm": 1.16,
+          "median_cm": 0.96,
+          "p95_cm": 3.16,
+          "max_cm": 4.59,
+          "n": 77
+        }
+      }
+    },
+    {
+      "seed": 303,
+      "runtime_s": 75.66,
+      "peak_memory_mb": 28.82,
+      "clean": {
+        "trunk_found": 100,
+        "fruit_evidence_found": 81,
+        "correctly_linked": 81,
+        "stopped": 81,
+        "base_hidden_count": 3,
+        "wrong_tree_targets": 0,
+        "distractor_targets": 0,
+        "misses": {
+          "no_fruit_on_tree": 0,
+          "fruit_outside_frame": 0,
+          "fruit_occluded": 9,
+          "fruit_low_confidence": 10,
+          "trunk_miss": 0,
+          "linking_rejection": 0
+        },
+        "err_3d_cm": {
+          "mean_cm": 1.25,
+          "median_cm": 1.05,
+          "p95_cm": 2.67,
+          "max_cm": 5.19,
+          "n": 81
+        }
+      },
+      "noisy": {
+        "trunk_found": 100,
+        "fruit_evidence_found": 81,
+        "correctly_linked": 81,
+        "stopped": 81,
+        "base_hidden_count": 2,
+        "wrong_tree_targets": 0,
+        "distractor_targets": 0,
+        "misses": {
+          "no_fruit_on_tree": 0,
+          "fruit_outside_frame": 0,
+          "fruit_occluded": 9,
+          "fruit_low_confidence": 10,
+          "trunk_miss": 0,
+          "linking_rejection": 0
+        },
+        "err_3d_cm": {
+          "mean_cm": 1.03,
+          "median_cm": 0.81,
+          "p95_cm": 2.37,
+          "max_cm": 4.89,
+          "n": 81
+        }
+      }
+    },
+    {
+      "seed": 304,
+      "runtime_s": 80.06,
+      "peak_memory_mb": 28.82,
+      "clean": {
+        "trunk_found": 100,
+        "fruit_evidence_found": 84,
+        "correctly_linked": 83,
+        "stopped": 83,
+        "base_hidden_count": 6,
+        "wrong_tree_targets": 0,
+        "distractor_targets": 0,
+        "misses": {
+          "no_fruit_on_tree": 0,
+          "fruit_outside_frame": 0,
+          "fruit_occluded": 7,
+          "fruit_low_confidence": 10,
+          "trunk_miss": 0,
+          "linking_rejection": 0
+        },
+        "err_3d_cm": {
+          "mean_cm": 1.22,
+          "median_cm": 1.2,
+          "p95_cm": 2.35,
+          "max_cm": 2.99,
+          "n": 83
+        }
+      },
+      "noisy": {
+        "trunk_found": 100,
+        "fruit_evidence_found": 84,
+        "correctly_linked": 83,
+        "stopped": 83,
+        "base_hidden_count": 6,
+        "wrong_tree_targets": 0,
+        "distractor_targets": 0,
+        "misses": {
+          "no_fruit_on_tree": 0,
+          "fruit_outside_frame": 0,
+          "fruit_occluded": 7,
+          "fruit_low_confidence": 10,
+          "trunk_miss": 0,
+          "linking_rejection": 0
+        },
+        "err_3d_cm": {
+          "mean_cm": 0.98,
+          "median_cm": 0.91,
+          "p95_cm": 1.98,
+          "max_cm": 3.22,
+          "n": 83
+        }
+      }
+    },
+    {
+      "seed": 305,
+      "runtime_s": 73.86,
+      "peak_memory_mb": 28.83,
+      "clean": {
+        "trunk_found": 100,
+        "fruit_evidence_found": 84,
+        "correctly_linked": 82,
+        "stopped": 82,
+        "base_hidden_count": 3,
+        "wrong_tree_targets": 0,
+        "distractor_targets": 0,
+        "misses": {
+          "no_fruit_on_tree": 0,
+          "fruit_outside_frame": 0,
+          "fruit_occluded": 8,
+          "fruit_low_confidence": 10,
+          "trunk_miss": 0,
+          "linking_rejection": 0
+        },
+        "err_3d_cm": {
+          "mean_cm": 1.16,
+          "median_cm": 0.94,
+          "p95_cm": 2.84,
+          "max_cm": 4.02,
+          "n": 82
+        }
+      },
+      "noisy": {
+        "trunk_found": 100,
+        "fruit_evidence_found": 84,
+        "correctly_linked": 82,
+        "stopped": 82,
+        "base_hidden_count": 2,
+        "wrong_tree_targets": 0,
+        "distractor_targets": 0,
+        "misses": {
+          "no_fruit_on_tree": 0,
+          "fruit_outside_frame": 0,
+          "fruit_occluded": 8,
+          "fruit_low_confidence": 10,
+          "trunk_miss": 0,
+          "linking_rejection": 0
+        },
+        "err_3d_cm": {
+          "mean_cm": 0.92,
+          "median_cm": 0.68,
+          "p95_cm": 2.79,
+          "max_cm": 4.74,
+          "n": 82
+        }
+      }
+    }
+  ],
+  "aggregate_500_trees": {
+    "clean": {
+      "trunk_found": 500,
+      "fruit_evidence_found": 420,
+      "correctly_linked": 413,
+      "stopped": 413,
+      "base_hidden": 19,
+      "wrong": 0,
+      "distractor": 0,
+      "misses": {
+        "no_fruit_on_tree": 0,
+        "fruit_outside_frame": 0,
+        "fruit_occluded": 40,
+        "fruit_low_confidence": 47,
+        "trunk_miss": 0,
+        "linking_rejection": 0
+      },
+      "err_3d_cm": {
+        "mean_cm": 1.26,
+        "median_cm": 1.05,
+        "p95_cm": 2.78,
+        "max_cm": 5.25,
+        "n": 413
+      }
+    },
+    "noisy": {
+      "trunk_found": 500,
+      "fruit_evidence_found": 420,
+      "correctly_linked": 413,
+      "stopped": 413,
+      "base_hidden": 16,
+      "wrong": 0,
+      "distractor": 0,
+      "misses": {
+        "no_fruit_on_tree": 0,
+        "fruit_outside_frame": 0,
+        "fruit_occluded": 40,
+        "fruit_low_confidence": 47,
+        "trunk_miss": 0,
+        "linking_rejection": 0
+      },
+      "err_3d_cm": {
+        "mean_cm": 1.02,
+        "median_cm": 0.8,
+        "p95_cm": 2.56,
+        "max_cm": 5.24,
+        "n": 413
+      }
+    }
+  },
+  "live_new_seed": {
+    "seed": 355,
+    "phase": "FIELD COMPLETE",
+    "gt_trees": 20,
+    "trunk_found": 20,
+    "fruit_evidence_found": 19,
+    "correctly_linked": 19,
+    "stopped": 18,
+    "total_stops": 18,
+    "double_stops": 0,
+    "missed_trees": 2,
+    "skipped_uncertain": 2,
+    "miss_counts": {
+      "no_fruit_on_tree": 0,
+      "fruit_outside_frame": 0,
+      "fruit_occluded": 1,
+      "fruit_low_confidence": 1,
+      "trunk_miss": 0,
+      "linking_rejection": 0
+    },
+    "stop_error_cm": {
+      "mean_cm": 3.61,
+      "median_cm": 3.31,
+      "p95_cm": 5.75,
+      "max_cm": 7.84,
+      "n": 18
+    }
+  },
+  "arm_reachable_longitudinal_cm": 32.5
+}

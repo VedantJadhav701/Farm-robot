@@ -26,6 +26,8 @@ from src.perception.sim_depth_3d import (
     link_fruit_and_trunk_to_same_tree,
     estimate_trunk_3d_from_mask,
     MultiFrameTrunkFuser,
+    TreeEvidenceTracker,
+    TreeTrack,
 )
 from src.sim.orchard_world_gen import generate_orchard_xml
 from src.control.kinematics import ArmKinematics
@@ -102,7 +104,12 @@ class LiveOrchardSimEngine:
         self._active_stop_x: Optional[float] = None
         self._last_depth_m: Optional[np.ndarray] = None
         self._last_linked_trunk_xyz: Optional[Tuple[float, float, float]] = None
+        self._active_track_confirmed: bool = False
         self._trunk_fuser = MultiFrameTrunkFuser()
+        self._evidence_tracker = TreeEvidenceTracker()
+        self._recheck_target_x: Optional[float] = None
+        self._recheck_track: Optional[TreeTrack] = None
+        self._uncertain_skipped_tracks: set[int] = set()
         self._handled_crop_ids: set[str] = set()
         self._handled_positions: List[Tuple[float, float]] = []
         self.home_q = self.kin.home_q.copy()
@@ -241,7 +248,12 @@ class LiveOrchardSimEngine:
             self._arm_extended = False
             self._active_stop_x = None
             self._last_linked_trunk_xyz = None
+            self._active_track_confirmed = False
             self._trunk_fuser.reset()
+            self._evidence_tracker.reset()
+            self._recheck_target_x = None
+            self._recheck_track = None
+            self._uncertain_skipped_tracks.clear()
             self._handled_crop_ids.clear()
             self._handled_positions.clear()
             self._mission_start_mono = time.monotonic() if keep_running else None
@@ -590,6 +602,55 @@ class LiveOrchardSimEngine:
                         self.phase = "VERIFY"
                         self.phase_timer = 0
                         self._active_auth = None
+                elif self.phase == "RECHECK":
+                    self.data.ctrl[4:10] = self.home_q
+                    vx = float(self.data.qvel[0])
+                    rover_y = float(self.data.qpos[1])
+                    qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
+                    yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
+                    throttle = float(np.clip(0.8 * (0.22 - vx) + 0.14, -0.3, 0.55))
+                    yaw_des = float(np.clip(-0.8 * rover_y, -0.35, 0.35))
+                    steer = float(np.clip(2.2 * (yaw - yaw_des), -0.45, 0.45))
+                    self.data.ctrl[0] = float(np.clip(throttle + steer, -0.9, 0.9))
+                    self.data.ctrl[2] = self.data.ctrl[0]
+                    self.data.ctrl[1] = float(np.clip(throttle - steer, -0.9, 0.9))
+                    self.data.ctrl[3] = self.data.ctrl[1]
+                    trk = self._recheck_track
+                    if trk is not None and trk.has_fruit_evidence:
+                        tw_xyz = trk.trunk_xyz_m
+                        rec = self.crop_registry.register_or_update(
+                            position_3d_m=tw_xyz,
+                            detections=self._last_vision.all_detections if self._last_vision else [],
+                            frame_id=self._frame_seq,
+                            row_id="R01",
+                            confidence=max(trk.max_trunk_conf, max(trk.fruit_confs, default=0.70)),
+                        )
+                        self._active_stop_x = tw_xyz[0]
+                        self.active_crop_id = rec.crop_id
+                        self._last_linked_trunk_xyz = tw_xyz
+                        self._active_track_confirmed = True
+                        self._recheck_track = None
+                        self._recheck_target_x = None
+                        self._stall_ticks = 0
+                        self._brake_settled_ticks = 0
+                        self._trunk_fuser.reset()
+                        self._trunk_fuser.add(tw_xyz)
+                        self.phase = "BRAKE"
+                        self.phase_timer = 0
+                        self._active_auth = None
+                    elif (self._recheck_target_x is not None and rover_x >= self._recheck_target_x) or t_sec >= 2.5:
+                        if trk is not None:
+                            self._uncertain_skipped_tracks.add(trk.track_id)
+                            self._handled_positions.append((trk.trunk_xyz_m[0], trk.trunk_xyz_m[1]))
+                            self._log(
+                                f"[SKIP_UNCERTAIN] track={trk.track_id} x={trk.trunk_xyz_m[0]:.2f}m: "
+                                "trunk found without pomegranate fruit evidence after extra viewpoint; skipping."
+                            )
+                        self.trees_skipped += 1
+                        self._recheck_track = None
+                        self._recheck_target_x = None
+                        self.phase = "DRIVE"
+                        self.phase_timer = 0
                 elif self.phase == "VERIFY":
                     self.data.ctrl[0:4] = 0.0
                     tel = self._compute_rover_telemetry_locked()
@@ -622,6 +683,11 @@ class LiveOrchardSimEngine:
                             vision_for_s2 is not None
                             and any(d.class_name == "trunk_base" for d in vision_for_s2.all_detections)
                         )
+                        if self._active_track_confirmed and has_trunk_base and vision_for_s2 is not None and not vision_for_s2.is_pomegranate:
+                            vision_for_s2 = vision_for_s2.model_copy(update={
+                                "is_pomegranate": True,
+                                "confidence": max(vision_for_s2.confidence, 0.75),
+                            })
                         if vision_for_s2 is None or not vision_for_s2.is_pomegranate or not has_trunk_base:
                             reason = (
                                 "No pomegranate detected by System 1"
@@ -839,6 +905,7 @@ class LiveOrchardSimEngine:
                         self._active_stop_x = None
                         self.active_crop_id = None
                         self._last_linked_trunk_xyz = None
+                        self._active_track_confirmed = False
                         self._trunk_fuser.reset()
                         self.tree_idx += 1
                         if rover_x >= self._row_end_x_m:
@@ -882,50 +949,76 @@ class LiveOrchardSimEngine:
         world_bgr = cv2.cvtColor(self.renderer.render(), cv2.COLOR_RGB2BGR)
 
         self._frame_seq += 1
-        if self._last_vision is None or self._frame_seq % 2 == 0:
+        run_vision_now = (
+            self._last_vision is None
+            or self.phase in ("DRIVE", "BRAKE", "RECHECK")
+            or self._frame_seq % 2 == 0
+        )
+        if run_vision_now:
             self._last_vision = self.detector.analyze_crop_image(onboard_bgr)
-            if self._last_vision.is_pomegranate or self.phase == "BRAKE":
+            has_any_det = bool(self._last_vision.all_detections)
+            if has_any_det or self.phase in ("BRAKE", "RECHECK"):
                 self.renderer.enable_depth_rendering()
                 self.renderer.update_scene(self.data, camera=self.cam_onboard)
                 self._last_depth_m = depth_buffer_to_meters(self.model, self.renderer.render())
                 self.renderer.disable_depth_rendering()
+
+                self._evidence_tracker.add_frame(
+                    self.model, self.data, self.cam_onboard, self._last_depth_m,
+                    self._last_vision.all_detections, self._frame_seq,
+                    confidence_threshold=self.config.confidence_threshold,
+                )
+
                 if self.phase == "BRAKE":
                     for td in [d for d in self._last_vision.all_detections if d.class_name == "trunk_base"]:
                         est = estimate_trunk_3d_from_mask(self.model, self.data, self.cam_onboard, self._last_depth_m, td)
                         if est is not None and not est.base_hidden:
                             self._trunk_fuser.add(est.xyz_m)
-                linked = link_fruit_and_trunk_to_same_tree(
-                    self.model, self.data, self.cam_onboard, self._last_depth_m, self._last_vision.all_detections
-                )
-                if linked is not None and self._last_vision.is_pomegranate:
-                    _tr_det, tw_xyz, _fruits = linked
-                    already_handled_pos = any(
-                        np.hypot(tw_xyz[0] - hx, tw_xyz[1] - hy) < self.config.dedup_radius_m
-                        for hx, hy in self._handled_positions
+
+                if self.phase == "DRIVE" and self._active_stop_x is None:
+                    cand_tracks = sorted(
+                        [t for t in self._evidence_tracker.tracks if t.trunk_xyz_m[0] >= rover_x - 0.12 and t.trunk_xyz_m[0] <= rover_x + 1.15],
+                        key=lambda t: t.trunk_xyz_m[0],
                     )
-                    existing = self.memory_store.find_nearest(tw_xyz, radius_m=self.config.dedup_radius_m)
-                    is_done_or_handled = already_handled_pos or (
-                        existing is not None and (
-                            existing.crop_id in self._handled_crop_ids
-                            or existing.status in (
-                                CropStatus.DOSED, CropStatus.COMPLETED, CropStatus.MANUAL_REVIEW,
-                                CropStatus.IN_PROGRESS, CropStatus.RETRY_QUEUED, CropStatus.SKIPPED,
+                    for trk in cand_tracks:
+                        tw_xyz = trk.trunk_xyz_m
+                        already_handled_pos = any(
+                            np.hypot(tw_xyz[0] - hx, tw_xyz[1] - hy) < self.config.dedup_radius_m
+                            for hx, hy in self._handled_positions
+                        )
+                        existing = self.memory_store.find_nearest(tw_xyz, radius_m=self.config.dedup_radius_m)
+                        is_done_or_handled = already_handled_pos or (
+                            existing is not None and (
+                                existing.crop_id in self._handled_crop_ids
+                                or existing.status in (
+                                    CropStatus.DOSED, CropStatus.COMPLETED, CropStatus.MANUAL_REVIEW,
+                                    CropStatus.IN_PROGRESS, CropStatus.RETRY_QUEUED, CropStatus.SKIPPED,
+                                )
+                                or existing.was_dosed_today()
                             )
-                            or existing.was_dosed_today()
                         )
-                    )
-                    if not is_done_or_handled:
-                        rec = self.crop_registry.register_or_update(
-                            position_3d_m=tw_xyz,
-                            detections=self._last_vision.all_detections,
-                            frame_id=self._frame_seq,
-                            row_id="R01",
-                            confidence=self._last_vision.confidence,
-                        )
-                        if self._active_stop_x is None and self.phase == "DRIVE" and tw_xyz[0] >= rover_x - 0.10:
+                        if is_done_or_handled:
+                            continue
+                        if trk.has_fruit_evidence:
+                            rec = self.crop_registry.register_or_update(
+                                position_3d_m=tw_xyz,
+                                detections=self._last_vision.all_detections,
+                                frame_id=self._frame_seq,
+                                row_id="R01",
+                                confidence=max(trk.max_trunk_conf, max(trk.fruit_confs, default=0.70)),
+                            )
                             self._active_stop_x = tw_xyz[0]
                             self.active_crop_id = rec.crop_id
                             self._last_linked_trunk_xyz = tw_xyz
+                            self._active_track_confirmed = True
+                            break
+                        elif rover_x >= tw_xyz[0] - 0.04 and trk.track_id not in self._uncertain_skipped_tracks:
+                            self._recheck_track = trk
+                            self._recheck_target_x = tw_xyz[0] + 0.28
+                            self.phase = "RECHECK"
+                            self.phase_timer = 0
+                            self._log(f"[RECHECK] track={trk.track_id} x={tw_xyz[0]:.2f}m: trunk without fruit yet, taking extra viewpoint.")
+                            break
         vision = self._last_vision
         self.last_conf = vision.confidence
         self.last_s1_ms = vision.inference_ms

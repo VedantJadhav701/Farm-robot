@@ -113,10 +113,10 @@ def generate_orchard_xml(
         cam_dx = cam_dy = cam_dz = pitch_j = yaw_j = roll_j = 0.0
 
     cam_left_axes = _camera_xyaxes_looking_y(
-        sign_y=1.0, pitch_down_deg=22.0 + pitch_j, yaw_jitter_deg=yaw_j, roll_jitter_deg=roll_j
+        sign_y=1.0, pitch_down_deg=18.0 + pitch_j, yaw_jitter_deg=yaw_j, roll_jitter_deg=roll_j
     )
     cam_right_axes = _camera_xyaxes_looking_y(
-        sign_y=-1.0, pitch_down_deg=22.0 - pitch_j, yaw_jitter_deg=-yaw_j, roll_jitter_deg=-roll_j
+        sign_y=-1.0, pitch_down_deg=18.0 - pitch_j, yaw_jitter_deg=-yaw_j, roll_jitter_deg=-roll_j
     )
 
     gt_objects: List[WorldObjectGT] = []
@@ -329,8 +329,8 @@ def generate_orchard_xml(
         <geom name="geom_wheel_rr" type="cylinder" size="0.15 0.055" zaxis="0 1 0" material="mat_tire" mass="4" friction="1.5 0.05 0.01"/>
       </body>
 
-      <camera name="rover_orchard_cam" pos="{cam_dx:.3f} {0.14 + cam_dy:.3f} {0.68 + cam_dz:.3f}" fovy="68" xyaxes="{cam_left_axes}"/>
-      <camera name="rover_orchard_cam_right" pos="{cam_dx:.3f} {-0.14 - cam_dy:.3f} {0.68 + cam_dz:.3f}" fovy="68" xyaxes="{cam_right_axes}"/>
+      <camera name="rover_orchard_cam" pos="{cam_dx:.3f} {0.14 + cam_dy:.3f} {0.68 + cam_dz:.3f}" fovy="78" xyaxes="{cam_left_axes}"/>
+      <camera name="rover_orchard_cam_right" pos="{cam_dx:.3f} {-0.14 - cam_dy:.3f} {0.68 + cam_dz:.3f}" fovy="78" xyaxes="{cam_right_axes}"/>
       <camera name="rover_follow_cam" pos="-1.45 -0.95 1.05" xyaxes="0.65 -0.76 0.0 0.30 0.26 0.92"/>
 
       <body name="arm_base" pos="0.15 0 0.13">

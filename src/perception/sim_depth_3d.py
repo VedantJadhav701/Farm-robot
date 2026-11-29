@@ -348,3 +348,135 @@ def link_fruit_and_trunk_to_same_tree(
             best_score = score
             best_match = (tr, tw, linked)
     return best_match
+
+
+@dataclass
+class TreeTrack:
+    track_id: int
+    trunk_fuser: MultiFrameTrunkFuser
+    trunk_xyz_m: Tuple[float, float, float]
+    max_trunk_conf: float
+    fruit_xyzs: List[Tuple[float, float, float]]
+    fruit_confs: List[float]
+    last_frame_seq: int
+    has_non_hidden_trunk: bool = False
+
+    @property
+    def has_fruit_evidence(self) -> bool:
+        return len(self.fruit_xyzs) > 0
+
+
+class TreeEvidenceTracker:
+    """
+    Collects 3D trunk-base and 3D pomegranate-fruit evidence across approach,
+    braking, and recheck frames, associating them by 3D world position and
+    tree track without borrowing a neighbour's fruit.
+    """
+
+    def __init__(
+        self,
+        track_radius_m: float = 0.60,
+        fruit_link_radius_m: float = 0.70,
+        fruit_buffer_frames: int = 30,
+    ):
+        self.track_radius_m = track_radius_m
+        self.fruit_link_radius_m = fruit_link_radius_m
+        self.fruit_buffer_frames = fruit_buffer_frames
+        self.tracks: List[TreeTrack] = []
+        self._next_id: int = 1
+        # Buffer of (frame_seq, conf, xyz) for fruits seen before trunk enters frame
+        self._pending_fruits: List[Tuple[int, float, Tuple[float, float, float]]] = []
+
+    def reset(self):
+        self.tracks.clear()
+        self._pending_fruits.clear()
+        self._next_id = 1
+
+    def _find_nearest_track(self, xy: Tuple[float, float], max_r: float) -> Optional[TreeTrack]:
+        best_t = None
+        best_d = max_r
+        for t in self.tracks:
+            d = float(np.hypot(xy[0] - t.trunk_xyz_m[0], xy[1] - t.trunk_xyz_m[1]))
+            if d <= best_d:
+                best_d = d
+                best_t = t
+        return best_t
+
+    def add_frame(
+        self,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        cam_id: int,
+        depth_m_map: np.ndarray,
+        detections: List[DetectedObject],
+        frame_seq: int,
+        confidence_threshold: float = 0.70,
+    ) -> None:
+        h, w = depth_m_map.shape[:2]
+        trunks = [
+            d for d in detections
+            if d.class_name == "trunk_base"
+            and d.confidence >= confidence_threshold
+            and is_valid_trunk_detection(d, w, h)
+        ]
+        for tr in trunks:
+            est = estimate_trunk_3d_from_mask(model, data, cam_id, depth_m_map, tr, all_trunk_dets=trunks)
+            if est is not None:
+                tw = est.xyz_m
+                non_hidden = not est.base_hidden
+            else:
+                tw = estimate_trunk_3d_box(model, data, cam_id, depth_m_map, tr)
+                non_hidden = False
+            if tw is None:
+                continue
+
+            matched = self._find_nearest_track((tw[0], tw[1]), self.track_radius_m)
+            if matched is None:
+                fuser = MultiFrameTrunkFuser()
+                fuser.add(tw)
+                matched = TreeTrack(
+                    track_id=self._next_id,
+                    trunk_fuser=fuser,
+                    trunk_xyz_m=tw,
+                    max_trunk_conf=tr.confidence,
+                    fruit_xyzs=[],
+                    fruit_confs=[],
+                    last_frame_seq=frame_seq,
+                    has_non_hidden_trunk=non_hidden,
+                )
+                self._next_id += 1
+                self.tracks.append(matched)
+            else:
+                if non_hidden or not matched.has_non_hidden_trunk:
+                    if non_hidden and not matched.has_non_hidden_trunk:
+                        matched.trunk_fuser.reset()
+                        matched.has_non_hidden_trunk = True
+                    matched.trunk_fuser.add(tw)
+                    fused = matched.trunk_fuser.fuse()
+                    if fused is not None:
+                        matched.trunk_xyz_m = fused
+                matched.max_trunk_conf = max(matched.max_trunk_conf, tr.confidence)
+                matched.last_frame_seq = frame_seq
+
+        # Collect fruit 3D observations and assign each ONLY to its single nearest track
+        fruits = [
+            d for d in detections
+            if d.class_name == "pomegranate_fruit" and d.confidence >= confidence_threshold
+        ]
+        for fd in fruits:
+            fw = pixel_depth_to_world_xyz(model, data, cam_id, fd.bbox_center, depth_m_map)
+            if fw is not None and fw[2] > 0.25:
+                self._pending_fruits.append((frame_seq, fd.confidence, fw))
+
+        # Prune stale pending fruits and associate any within fruit_link_radius_m to single nearest track
+        still_pending: List[Tuple[int, float, Tuple[float, float, float]]] = []
+        for f_seq, f_conf, fw in self._pending_fruits:
+            if (frame_seq - f_seq) > self.fruit_buffer_frames:
+                continue
+            nearest = self._find_nearest_track((fw[0], fw[1]), self.fruit_link_radius_m)
+            if nearest is not None:
+                nearest.fruit_xyzs.append(fw)
+                nearest.fruit_confs.append(f_conf)
+            else:
+                still_pending.append((f_seq, f_conf, fw))
+        self._pending_fruits = still_pending
