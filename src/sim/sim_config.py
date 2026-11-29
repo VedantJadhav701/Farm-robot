@@ -27,7 +27,10 @@ class SimConfig:
     pump_flow_rate_ml_per_sec: float = 250.0
     dedup_radius_m: float = 0.60
     world_seed: int = 42
-    use_seeded_world: bool = False
+    n_rows: int = 1
+    trees_per_row: int = 8
+    row_spacing_m: float = 4.5
+    tree_spacing_m: float = 3.0
 
 
 def load_sim_config(config_path: Optional[str] = None) -> SimConfig:

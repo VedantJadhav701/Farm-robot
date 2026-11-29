@@ -225,9 +225,11 @@ class EnhancedDecisionMaker:
                 f"Agronomy: {agro_context}\n"
                 f"Field: {json.dumps(field_context)}"
             )
-            slm_parsed = self.brain._extract_json(
-                self.brain._query_slm(SYSTEM_PROMPT_V2, prompt)
-            )
+            try:
+                slm_raw = self.brain._query_slm(SYSTEM_PROMPT_V2, prompt)
+            except RuntimeError as exc:
+                return self._reject(f"SLM_UNAVAILABLE: {exc}", vision, crop_record, frame_id)
+            slm_parsed = self.brain._extract_json(slm_raw)
             if slm_parsed:
                 if slm_parsed.get("authorized") is False:
                     return self._reject(

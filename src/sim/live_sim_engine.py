@@ -21,7 +21,12 @@ import numpy as np
 import mujoco
 
 from src.perception.pomegranate_detector import PomegranateVisionDetector, CropDetectionResult
-from src.perception.sim_depth_3d import depth_buffer_to_meters, link_fruit_and_trunk_to_same_tree
+from src.perception.sim_depth_3d import (
+    depth_buffer_to_meters,
+    link_fruit_and_trunk_to_same_tree,
+    estimate_trunk_3d_from_mask,
+    MultiFrameTrunkFuser,
+)
 from src.sim.orchard_world_gen import generate_orchard_xml
 from src.control.kinematics import ArmKinematics
 from src.control.visual_servoing import EyeInHandVisualServo
@@ -56,12 +61,16 @@ class LiveOrchardSimEngine:
 
     def __init__(self, config: Optional[SimConfig] = None):
         self.config = config or load_sim_config()
-        if self.config.use_seeded_world:
-            seeded_path = Path(f"output/seeded_world_{self.config.world_seed}.xml")
-            generate_orchard_xml(str(seeded_path), seed=self.config.world_seed, n_rows=1, trees_per_row=8)
-            self.model_path = str(seeded_path.resolve())
-        else:
-            self.model_path = os.path.abspath("src/sim/models/full_field_orchard.xml")
+        seeded_path = Path(f"output/orchard_seed_{self.config.world_seed}.xml")
+        generate_orchard_xml(
+            str(seeded_path),
+            seed=self.config.world_seed,
+            n_rows=self.config.n_rows,
+            trees_per_row=self.config.trees_per_row,
+            row_spacing_m=self.config.row_spacing_m,
+            tree_spacing_m=self.config.tree_spacing_m,
+        )
+        self.model_path = str(seeded_path.resolve())
         self.detector = PomegranateVisionDetector(
             weights_path=self.config.weights_path,
             confidence_threshold=self.config.confidence_threshold,
@@ -89,11 +98,11 @@ class LiveOrchardSimEngine:
         self.cam_overview = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, "field_overview_cam")
         self.site_tool_tip = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "tool_tip")
 
-        self.tree_x_targets = [] if self.config.use_seeded_world else [1.20, 3.00, 4.80, 6.60, 8.40, 10.20, 12.00, 13.80]
-        self._row_end_x_m = 27.0 if self.config.use_seeded_world else 15.0
+        self._row_end_x_m = self.config.trees_per_row * self.config.tree_spacing_m + 3.0
         self._active_stop_x: Optional[float] = None
         self._last_depth_m: Optional[np.ndarray] = None
         self._last_linked_trunk_xyz: Optional[Tuple[float, float, float]] = None
+        self._trunk_fuser = MultiFrameTrunkFuser()
         self.home_q = self.kin.home_q.copy()
         self.pour_arm_q = np.array([1.45, 0.95, -0.55, 0.0, -0.45, 0.0], dtype=np.float64)
 
@@ -102,7 +111,7 @@ class LiveOrchardSimEngine:
             db_path="output/crop_memory.db", json_dir="output/crop_records"
         )
         self.crop_registry = CropRegistry(field_id="F01", memory_store=self.memory_store)
-        self.field_map = FieldMap.from_tree_positions("F01", self.tree_x_targets, row_y=0.72, row_id="R01")
+        self.field_map = FieldMap(field_id="F01")
         self.knowledge = PomegranateKnowledgeBase(kb_path="data/knowledge/pomegranate_kb.json")
         self.decision_maker = EnhancedDecisionMaker(brain=self.brain, knowledge=self.knowledge)
         self.planner: Optional[MissionPlanner] = None
@@ -149,8 +158,8 @@ class LiveOrchardSimEngine:
         self.phase_timer = 0
         self.trees_poured = 0
         self.trees_skipped = 0
-        self.tree_statuses: List[str] = ["pending"] * len(self.tree_x_targets)
-        self.tree_doses: List[Optional[float]] = [None] * len(self.tree_x_targets)
+        self.tree_statuses: List[str] = []
+        self.tree_doses: List[Optional[float]] = []
         self.gate_summary = "4/4 ARMED"
         self.gate_details: List[Dict[str, Any]] = self._default_gates()
         self.audit_rows: List[Dict[str, Any]] = []
@@ -181,6 +190,14 @@ class LiveOrchardSimEngine:
         if len(self.logs) > 24:
             self.logs = self.logs[-24:]
 
+    def _set_tree_status_locked(self, status: str, dose: Optional[float] = None):
+        while len(self.tree_statuses) <= self.tree_idx:
+            self.tree_statuses.append("pending")
+            self.tree_doses.append(None)
+        self.tree_statuses[self.tree_idx] = status
+        if dose is not None:
+            self.tree_doses[self.tree_idx] = dose
+
     def _add_audit_row(self, tree_id: int, outcome: str, dose_ml: float, servo_cm: Optional[float], gates: str, s2_conf: float):
         self.audit_rows.insert(0, {
             "time": datetime.now().strftime("%H:%M:%S"),
@@ -204,8 +221,8 @@ class LiveOrchardSimEngine:
             self.phase_timer = 0
             self.trees_poured = 0
             self.trees_skipped = 0
-            self.tree_statuses = ["pending"] * len(self.tree_x_targets)
-            self.tree_doses = [None] * len(self.tree_x_targets)
+            self.tree_statuses = []
+            self.tree_doses = []
             self.gate_summary = "4/4 ARMED"
             self.gate_details = self._default_gates()
             self.audit_rows = []
@@ -222,6 +239,7 @@ class LiveOrchardSimEngine:
             self._arm_extended = False
             self._active_stop_x = None
             self._last_linked_trunk_xyz = None
+            self._trunk_fuser.reset()
             self._mission_start_mono = time.monotonic() if keep_running else None
             self._mission_elapsed_s = 0.0
             self.estop = False
@@ -318,47 +336,23 @@ class LiveOrchardSimEngine:
     def _init_field_memory_locked(self, clear_existing: bool = False):
         if clear_existing:
             self.crop_registry.reset()
-        self.field_map = FieldMap.from_tree_positions(
-            "F01", self.tree_x_targets, row_y=0.72, row_id="R01"
-        )
+        self.field_map = FieldMap(field_id="F01")
+        crops = self.memory_store.get_all_by_field("F01")
         crop_ids: List[str] = []
-        for i, tx in enumerate(self.tree_x_targets):
-            pos = (round(tx + 0.2, 2), 0.72, 0.0)
-            matched = self.memory_store.find_nearest(pos, radius_m=0.50)
-            if matched is None:
-                matched = self.crop_registry.register_or_update(
-                    position_3d_m=pos,
-                    detections=[],
-                    frame_id=self._frame_seq,
-                    row_id="R01",
-                    confidence=0.85,
-                )
-                matched.status = CropStatus.QUEUED
-                matched.growth_stage = GrowthStage.FRUITING
-                self.memory_store.save(matched)
-            crop_ids.append(matched.crop_id)
-            if matched.status == CropStatus.IN_PROGRESS:
+        for crec in crops:
+            if crec.status == CropStatus.IN_PROGRESS:
                 # Never auto-retry an interrupted in-progress pour after crash/reset
-                matched.status = CropStatus.MANUAL_REVIEW
-                self.memory_store.save(matched)
-            if matched.status in (CropStatus.DOSED, CropStatus.COMPLETED):
-                self.tree_statuses[i] = "poured"
-                self.tree_doses[i] = matched.total_dose_ml
+                crec.status = CropStatus.MANUAL_REVIEW
+                self.memory_store.save(crec)
+            crop_ids.append(crec.crop_id)
+            if crec.status in (CropStatus.DOSED, CropStatus.COMPLETED):
                 self.trees_poured += 1
-            elif matched.status == CropStatus.MANUAL_REVIEW:
-                self.tree_statuses[i] = "manual_review"
-                self.tree_doses[i] = matched.total_dose_ml
-                self.trees_skipped += 1
-            elif matched.status == CropStatus.SKIPPED:
-                self.tree_statuses[i] = "skipped"
+            elif crec.status in (CropStatus.MANUAL_REVIEW, CropStatus.SKIPPED):
                 self.trees_skipped += 1
         self.tree_crop_ids = crop_ids
-        self.field_map.rows[0].crop_ids = crop_ids
         self.planner = MissionPlanner(self.field_map, self.memory_store)
-        self.planner.plan_mission("row_sequential")
-        self.active_crop_id = crop_ids[0] if crop_ids else None
-        first_crop = self.memory_store.get(self.active_crop_id) if self.active_crop_id else None
-        self._last_agro_context = self.knowledge.build_context_for_slm(first_crop) if first_crop else ""
+        self.active_crop_id = None
+        self._last_agro_context = ""
         self._export_field_geojson_locked()
 
     def _compute_rover_telemetry_locked(self) -> SafetyTelemetry:
@@ -379,22 +373,17 @@ class LiveOrchardSimEngine:
         )
 
     def _measure_tool_tip_error_cm_locked(self) -> Optional[float]:
-        """Measure real MuJoCo tool_tip Euclidean error in cm, or None if unmeasured.
-        Phase 1 note: uses ground-truth tree target coordinates until Phase 2 depth lifting.
-        """
-        if self.site_tool_tip >= 0 and self.tree_idx < len(self.tree_x_targets):
+        """Measure real MuJoCo tool_tip Euclidean error in cm against perception-estimated trunk base."""
+        if self.site_tool_tip >= 0 and self._last_linked_trunk_xyz is not None:
             tip = self.data.site_xpos[self.site_tool_tip]
-            # Phase 1 ground-truth target ring: 12.5 cm rover-side of trunk at (tx + 0.2, 0.72, 0.08)
-            target = np.array([self.tree_x_targets[self.tree_idx] + 0.20, 0.595, 0.22], dtype=np.float64)
+            target = np.array(self._last_linked_trunk_xyz, dtype=np.float64)
             return round(float(np.linalg.norm(tip - target) * 100.0), 2)
         return None
 
     def _mark_manual_review_locked(self, delivered_ml: float, outcome: str, reason: str):
         """Mark active crop MANUAL_REVIEW with delivered flow; never auto-retry."""
-        cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
-        if self.tree_idx < len(self.tree_statuses):
-            self.tree_statuses[self.tree_idx] = "manual_review"
-            self.tree_doses[self.tree_idx] = delivered_ml
+        cid = self.active_crop_id
+        self._set_tree_status_locked("manual_review", delivered_ml)
         self.trees_skipped += 1
         self.gate_summary = "MANUAL REVIEW"
         if cid:
@@ -432,8 +421,8 @@ class LiveOrchardSimEngine:
                 "camera_view": self.camera_view,
                 "rover_x_m": round(float(self.data.qpos[0]), 2),
                 "rover_y_m": round(float(self.data.qpos[1]), 2),
-                "current_tree": min(self.tree_idx + 1, len(self.tree_x_targets)),
-                "total_trees": len(self.tree_x_targets),
+                "current_tree": self.tree_idx + 1,
+                "total_trees": len(self.memory_store.get_all_by_field("F01")),
                 "trees_poured": self.trees_poured,
                 "trees_skipped": self.trees_skipped,
                 "phase": self.phase,
@@ -457,24 +446,22 @@ class LiveOrchardSimEngine:
             qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
             yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
             joints = [round(float(v), 4) for v in self.data.ctrl[4:10]]
-            crops_by_id = {c.crop_id: c for c in self.memory_store.get_all_by_field("F01")}
+            crops_list = self.memory_store.get_all_by_field("F01")
             trees = []
-            for i, tx in enumerate(self.tree_x_targets):
-                cid = self.tree_crop_ids[i] if i < len(self.tree_crop_ids) else f"F01-R01-C{i+1:04d}"
-                crec = crops_by_id.get(cid)
+            for i, crec in enumerate(crops_list):
                 trees.append({
                     "id": i + 1,
-                    "crop_id": cid,
-                    "x": round(tx + 0.2, 2),
-                    "y": 0.72,
-                    "status": self.tree_statuses[i],
-                    "poured": self.tree_statuses[i] == "poured",
-                    "dose_ml": self.tree_doses[i],
-                    "growth_stage": crec.growth_stage.value if crec else "unknown",
-                    "fruit_count": crec.fruit_count_estimate if crec else 0,
-                    "health_score": crec.health_score if crec else 1.0,
-                    "disease_flags": crec.disease_flags if crec else [],
-                    "total_doses_count": crec.total_doses_count if crec else 0,
+                    "crop_id": crec.crop_id,
+                    "x": round(crec.position_m[0], 2),
+                    "y": round(crec.position_m[1], 2),
+                    "status": crec.status.value,
+                    "poured": crec.status in (CropStatus.DOSED, CropStatus.COMPLETED),
+                    "dose_ml": crec.total_dose_ml,
+                    "growth_stage": crec.growth_stage.value,
+                    "fruit_count": crec.fruit_count_estimate,
+                    "health_score": crec.health_score,
+                    "disease_flags": crec.disease_flags,
+                    "total_doses_count": crec.total_doses_count,
                 })
             auth = self._active_auth
             s2_info = {
@@ -500,12 +487,12 @@ class LiveOrchardSimEngine:
                 "dose_ml": self.dose_ml,
                 "ibvs_error_cm": self._ibvs_error_cm,
                 "ibvs_aligned": self._ibvs_aligned,
-                "current_tree": min(self.tree_idx + 1, len(self.tree_x_targets)),
+                "current_tree": self.tree_idx + 1,
                 "active_crop_id": self.active_crop_id,
                 "agro_context": self._last_agro_context,
                 "field_summary": self.memory_store.get_field_summary("F01"),
                 "mission_progress": self.planner.get_progress() if self.planner else {},
-                "total_trees": len(self.tree_x_targets),
+                "total_trees": len(crops_list),
                 "trees_poured": self.trees_poured,
                 "trees_skipped": self.trees_skipped,
                 "gate_status": self.gate_summary,
@@ -531,113 +518,51 @@ class LiveOrchardSimEngine:
                 t_sec = self.phase_timer / self.SIM_HZ
                 if self.phase == "DRIVE":
                     self.data.ctrl[4:10] = self.home_q
-                    if self.config.use_seeded_world:
-                        if self._active_stop_x is not None:
-                            dist_rem = self._active_stop_x - rover_x
-                        elif rover_x < self._row_end_x_m:
-                            dist_rem = self._row_end_x_m - rover_x
-                        else:
-                            dist_rem = -1.0
-                            self.data.ctrl[0:4] = 0.0
-                            self.phase = "FIELD COMPLETE"
-                            self.running = False
-
-                        if self.phase == "DRIVE":
-                            if self._active_stop_x is not None and dist_rem <= 0.0:
-                                self._stall_ticks = 0
-                                self._brake_settled_ticks = 0
-                                self.phase = "BRAKE"
-                                self.phase_timer = 0
-                                self._active_auth = None
-                            else:
-                                vx = float(self.data.qvel[0])
-                                rover_y = float(self.data.qpos[1])
-                                qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
-                                yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
-                                v_target = 0.65 if (self._active_stop_x is None or dist_rem > 0.45) else 0.25
-                                throttle = float(np.clip(0.8 * (v_target - vx) + 0.18, -0.4, 0.75))
-                                yaw_des = float(np.clip(-0.8 * rover_y, -0.35, 0.35))
-                                steer = float(np.clip(2.2 * (yaw - yaw_des), -0.45, 0.45))
-                                left_cmd = float(np.clip(throttle + steer, -0.9, 0.9))
-                                right_cmd = float(np.clip(throttle - steer, -0.9, 0.9))
-                                self.data.ctrl[0] = left_cmd
-                                self.data.ctrl[2] = left_cmd
-                                self.data.ctrl[1] = right_cmd
-                                self.data.ctrl[3] = right_cmd
-                                if abs(vx) < 0.02:
-                                    self._stall_ticks += 1
-                                    if self._stall_ticks >= self.STALL_TICKS_MAX:
-                                        self.data.ctrl[0:4] = 0.0
-                                        self.phase = "STALL_FAULT"
-                                        self.running = False
-                                        self._log(
-                                            f"[STALL] x={rover_x:.3f} y={rover_y:.3f} vx={vx:.3f} "
-                                            f"ctrl={left_cmd:.2f}/{right_cmd:.2f} ncon={self.data.ncon}"
-                                        )
-                                else:
-                                    self._stall_ticks = 0
-                    elif self.tree_idx < len(self.tree_x_targets):
-                        cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
-                        self.active_crop_id = cid
-                        crec = self.memory_store.get(cid) if cid else None
-                        if crec and (crec.status in (CropStatus.DOSED, CropStatus.COMPLETED, CropStatus.MANUAL_REVIEW, CropStatus.IN_PROGRESS) or crec.was_dosed_today()):
-                            if crec.status == CropStatus.IN_PROGRESS:
-                                crec.status = CropStatus.MANUAL_REVIEW
-                                self.memory_store.save(crec)
-                            if crec.status == CropStatus.MANUAL_REVIEW:
-                                self.tree_statuses[self.tree_idx] = "manual_review"
-                                self.tree_doses[self.tree_idx] = crec.total_dose_ml
-                                self._log(f"[MEMORY] {cid} marked MANUAL_REVIEW — skipping auto-pour.")
-                            else:
-                                self.tree_statuses[self.tree_idx] = "poured"
-                                self.tree_doses[self.tree_idx] = crec.total_dose_ml
-                                self._log(f"[MEMORY] {cid} already dosed — skipping repeat visit.")
-                            self.tree_idx += 1
-                            self.phase_timer = 0
-                        else:
-                            self.tree_statuses[self.tree_idx] = "active"
-                            if crec and crec.status != CropStatus.APPROACHING:
-                                crec.status = CropStatus.APPROACHING
-                                self.memory_store.save(crec)
-                            target_x = self.tree_x_targets[self.tree_idx]
-                            dist_rem = target_x - rover_x
-                            if dist_rem > 0.0:
-                                vx = float(self.data.qvel[0])
-                                rover_y = float(self.data.qpos[1])
-                                qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
-                                yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
-                                v_target = 0.65 if dist_rem > 0.45 else 0.25
-                                throttle = float(np.clip(0.8 * (v_target - vx) + 0.18, -0.4, 0.75))
-                                # Cascade lane-keeping toward y=0.0, yaw=0.0 (avoid drifting into ridges/grass)
-                                yaw_des = float(np.clip(-0.8 * rover_y, -0.35, 0.35))
-                                steer = float(np.clip(2.2 * (yaw - yaw_des), -0.45, 0.45))
-                                left_cmd = float(np.clip(throttle + steer, -0.9, 0.9))
-                                right_cmd = float(np.clip(throttle - steer, -0.9, 0.9))
-                                self.data.ctrl[0] = left_cmd
-                                self.data.ctrl[2] = left_cmd
-                                self.data.ctrl[1] = right_cmd
-                                self.data.ctrl[3] = right_cmd
-                                if abs(vx) < 0.02:
-                                    self._stall_ticks += 1
-                                    if self._stall_ticks >= self.STALL_TICKS_MAX:
-                                        self.data.ctrl[0:4] = 0.0
-                                        self.phase = "STALL_FAULT"
-                                        self.running = False
-                                        self._log(
-                                            f"[STALL] x={rover_x:.3f} y={rover_y:.3f} vx={vx:.3f} "
-                                            f"ctrl={left_cmd:.2f}/{right_cmd:.2f} ncon={self.data.ncon}"
-                                        )
-                                else:
-                                    self._stall_ticks = 0
-                            else:
-                                self._stall_ticks = 0
-                                self._brake_settled_ticks = 0
-                                self.phase = "BRAKE"
-                                self.phase_timer = 0
-                                self._active_auth = None
+                    if self._active_stop_x is not None:
+                        dist_rem = self._active_stop_x - rover_x
+                    elif rover_x < self._row_end_x_m:
+                        dist_rem = self._row_end_x_m - rover_x
                     else:
+                        dist_rem = -1.0
                         self.data.ctrl[0:4] = 0.0
                         self.phase = "FIELD COMPLETE"
+                        self.running = False
+
+                    if self.phase == "DRIVE":
+                        if self._active_stop_x is not None and dist_rem <= 0.0:
+                            self._stall_ticks = 0
+                            self._brake_settled_ticks = 0
+                            self._trunk_fuser.reset()
+                            self.phase = "BRAKE"
+                            self.phase_timer = 0
+                            self._active_auth = None
+                        else:
+                            vx = float(self.data.qvel[0])
+                            rover_y = float(self.data.qpos[1])
+                            qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
+                            yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
+                            v_target = 0.65 if (self._active_stop_x is None or dist_rem > 0.45) else 0.25
+                            throttle = float(np.clip(0.8 * (v_target - vx) + 0.18, -0.4, 0.75))
+                            yaw_des = float(np.clip(-0.8 * rover_y, -0.35, 0.35))
+                            steer = float(np.clip(2.2 * (yaw - yaw_des), -0.45, 0.45))
+                            left_cmd = float(np.clip(throttle + steer, -0.9, 0.9))
+                            right_cmd = float(np.clip(throttle - steer, -0.9, 0.9))
+                            self.data.ctrl[0] = left_cmd
+                            self.data.ctrl[2] = left_cmd
+                            self.data.ctrl[1] = right_cmd
+                            self.data.ctrl[3] = right_cmd
+                            if abs(vx) < 0.02:
+                                self._stall_ticks += 1
+                                if self._stall_ticks >= self.STALL_TICKS_MAX:
+                                    self.data.ctrl[0:4] = 0.0
+                                    self.phase = "STALL_FAULT"
+                                    self.running = False
+                                    self._log(
+                                        f"[STALL] x={rover_x:.3f} y={rover_y:.3f} vx={vx:.3f} "
+                                        f"ctrl={left_cmd:.2f}/{right_cmd:.2f} ncon={self.data.ncon}"
+                                    )
+                            else:
+                                self._stall_ticks = 0
                 elif self.phase == "BRAKE":
                     self.data.ctrl[4:10] = self.home_q
                     vx = float(self.data.qvel[0])
@@ -650,6 +575,14 @@ class LiveOrchardSimEngine:
                         self._brake_settled_ticks = 0
                     if self._brake_settled_ticks >= self.BRAKE_SETTLE_TICKS or t_sec >= self.T_BRAKE_MAX:
                         self.data.ctrl[0:4] = 0.0
+                        fused_xyz = self._trunk_fuser.fuse()
+                        if fused_xyz is not None:
+                            self._last_linked_trunk_xyz = fused_xyz
+                            if self.active_crop_id:
+                                crec = self.memory_store.get(self.active_crop_id)
+                                if crec is not None:
+                                    crec.trunk_base_m = fused_xyz
+                                    self.memory_store.save(crec)
                         self.phase = "VERIFY"
                         self.phase_timer = 0
                         self._active_auth = None
@@ -663,11 +596,7 @@ class LiveOrchardSimEngine:
                         "detail": f"{tel.rover_speed_mps:.2f} m/s · {abs(tel.imu_roll_deg):.1f}°",
                     }
                     if t_sec >= self.T_VERIFY:
-                        cid = (
-                            self.active_crop_id
-                            if self.config.use_seeded_world
-                            else (self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None)
-                        )
+                        cid = self.active_crop_id
                         crec = self.memory_store.get(cid) if cid else None
                         if crec is not None:
                             crec.status = CropStatus.INSPECTING
@@ -697,7 +626,7 @@ class LiveOrchardSimEngine:
                             )
                             gate_tag = "NO DETECTION" if "pomegranate" in reason else "NO TRUNK BASE"
                             self.trees_skipped += 1
-                            self.tree_statuses[self.tree_idx] = "skipped"
+                            self._set_tree_status_locked("skipped")
                             self.gate_summary = gate_tag
                             if cid and self.planner:
                                 self.planner.mark_outcome(cid, "LOW_CONF", reason)
@@ -733,7 +662,7 @@ class LiveOrchardSimEngine:
                                 self._poured_flow_ml = 0.0
                             else:
                                 self.trees_skipped += 1
-                                self.tree_statuses[self.tree_idx] = "skipped"
+                                self._set_tree_status_locked("skipped")
                                 if cid and self.planner:
                                     self.planner.mark_outcome(cid, "REJECTED", auth.decision_reasoning)
                                     self._export_field_geojson_locked()
@@ -776,7 +705,7 @@ class LiveOrchardSimEngine:
                         )
                         if pre["safe_abort"]:
                             self.trees_skipped += 1
-                            self.tree_statuses[self.tree_idx] = "skipped"
+                            self._set_tree_status_locked("skipped")
                             self.gate_summary = "PRE-CHECK FAIL"
                             cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
                             if cid and self.planner:
@@ -831,8 +760,7 @@ class LiveOrchardSimEngine:
                             if all_passed:
                                 self.gate_summary = f"{passed_cnt}/4 PASS"
                                 self.trees_poured += 1
-                                self.tree_statuses[self.tree_idx] = "poured"
-                                self.tree_doses[self.tree_idx] = tel.measured_flow_ml
+                                self._set_tree_status_locked("poured", tel.measured_flow_ml)
                                 cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
                                 if cid:
                                     crec = self.memory_store.get(cid)
@@ -870,7 +798,7 @@ class LiveOrchardSimEngine:
                             self.phase_timer = 0
                     elif not self._pumping_active and t_sec >= self.T_POUR_MAX and not self._ibvs_aligned:
                         self.trees_skipped += 1
-                        self.tree_statuses[self.tree_idx] = "skipped"
+                        self._set_tree_status_locked("skipped")
                         self.gate_summary = "G2 FAIL"
                         cid = self.tree_crop_ids[self.tree_idx] if self.tree_idx < len(self.tree_crop_ids) else None
                         if cid and self.planner:
@@ -898,23 +826,16 @@ class LiveOrchardSimEngine:
                         self._arm_extended = False
                         self.tracker.reset_lock()
                         self._active_auth = None
-                        if self.config.use_seeded_world:
-                            self._active_stop_x = None
-                            self.active_crop_id = None
-                            self._last_linked_trunk_xyz = None
-                            if rover_x >= self._row_end_x_m:
-                                self.phase = "FIELD COMPLETE"
-                                self.running = False
-                            else:
-                                self.phase = "DRIVE"
+                        self._active_stop_x = None
+                        self.active_crop_id = None
+                        self._last_linked_trunk_xyz = None
+                        self._trunk_fuser.reset()
+                        self.tree_idx += 1
+                        if rover_x >= self._row_end_x_m:
+                            self.phase = "FIELD COMPLETE"
+                            self.running = False
                         else:
-                            self.tree_idx += 1
-                            if self.tree_idx >= len(self.tree_x_targets):
-                                self.phase = "FIELD COMPLETE"
-                                self.running = False
-                                self._log("[SIM] Row complete — all 8 trees processed.")
-                            else:
-                                self.phase = "DRIVE"
+                            self.phase = "DRIVE"
                         self.phase_timer = 0
             else:
                 # MANUAL teleop mode
@@ -953,19 +874,27 @@ class LiveOrchardSimEngine:
         self._frame_seq += 1
         if self._last_vision is None or self._frame_seq % 2 == 0:
             self._last_vision = self.detector.analyze_crop_image(onboard_bgr)
-            if self.config.use_seeded_world and self._last_vision.is_pomegranate:
+            if self._last_vision.is_pomegranate or self.phase == "BRAKE":
                 self.renderer.enable_depth_rendering()
                 self.renderer.update_scene(self.data, camera=self.cam_onboard)
                 self._last_depth_m = depth_buffer_to_meters(self.model, self.renderer.render())
                 self.renderer.disable_depth_rendering()
+                if self.phase == "BRAKE":
+                    for td in [d for d in self._last_vision.all_detections if d.class_name == "trunk_base"]:
+                        est = estimate_trunk_3d_from_mask(self.model, self.data, self.cam_onboard, self._last_depth_m, td)
+                        if est is not None and not est.base_hidden:
+                            self._trunk_fuser.add(est.xyz_m)
                 linked = link_fruit_and_trunk_to_same_tree(
                     self.model, self.data, self.cam_onboard, self._last_depth_m, self._last_vision.all_detections
                 )
-                if linked is not None:
+                if linked is not None and self._last_vision.is_pomegranate:
                     _tr_det, tw_xyz, _fruits = linked
                     existing = self.memory_store.find_nearest(tw_xyz, radius_m=self.config.dedup_radius_m)
                     if existing is None or (
-                        existing.status not in (CropStatus.DOSED, CropStatus.COMPLETED, CropStatus.MANUAL_REVIEW, CropStatus.IN_PROGRESS)
+                        existing.status not in (
+                            CropStatus.DOSED, CropStatus.COMPLETED, CropStatus.MANUAL_REVIEW,
+                            CropStatus.IN_PROGRESS, CropStatus.RETRY_QUEUED, CropStatus.SKIPPED,
+                        )
                         and not existing.was_dosed_today()
                     ):
                         rec = self.crop_registry.register_or_update(
@@ -982,15 +911,6 @@ class LiveOrchardSimEngine:
         vision = self._last_vision
         self.last_conf = vision.confidence
         self.last_s1_ms = vision.inference_ms
-        if (not self.config.use_seeded_world) and self._frame_seq % 15 == 0 and vision.is_pomegranate and self.tree_idx < len(self.tree_x_targets):
-            tx = self.tree_x_targets[self.tree_idx]
-            self.crop_registry.register_or_update(
-                position_3d_m=(round(tx + 0.2, 2), 0.72, 0.0),
-                detections=vision.all_detections,
-                frame_id=self._frame_seq,
-                row_id="R01",
-                confidence=vision.confidence,
-            )
         trunk_boxes = [(*d.bbox_xyxy, d.confidence) for d in vision.all_detections if d.class_name == "trunk_base"]
         t_state = self.tracker.update(vision.is_pomegranate, vision.trunk_base_pixel, trunk_boxes=trunk_boxes)
         vision.trunk_base_pixel = t_state["stabilized_px"]
@@ -1004,7 +924,7 @@ class LiveOrchardSimEngine:
 
         cv2.rectangle(world_bgr, (10, 10), (630, 80), (16, 20, 26), -1)
         status_col = (0, 60, 255) if self.estop else ((0, 220, 255) if dosing_active else (0, 255, 130))
-        cv2.putText(world_bgr, f"WORLD ({self.camera_view}) | Mode: {self.mode} | x={rover_x:.2f}m | Tree {min(self.tree_idx+1, len(self.tree_x_targets))}/{len(self.tree_x_targets)}",
+        cv2.putText(world_bgr, f"WORLD ({self.camera_view}) | Mode: {self.mode} | x={rover_x:.2f}m | Tree {self.tree_idx+1}",
                     (20, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (220, 235, 245), 1)
         cv2.putText(world_bgr, f"PHASE: {self.phase} | Poured: {self.trees_poured} | Safety: {self.gate_summary}",
                     (20, 64), cv2.FONT_HERSHEY_SIMPLEX, 0.52, status_col, 2)

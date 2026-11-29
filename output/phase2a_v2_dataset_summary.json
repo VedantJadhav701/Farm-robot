@@ -1,0 +1,74 @@
+{
+  "train": {
+    "1": {
+      "images": 24,
+      "fruit_masks": 17,
+      "trunk_masks": 21,
+      "neg_images": 3
+    },
+    "2": {
+      "images": 24,
+      "fruit_masks": 25,
+      "trunk_masks": 21,
+      "neg_images": 3
+    },
+    "3": {
+      "images": 24,
+      "fruit_masks": 24,
+      "trunk_masks": 21,
+      "neg_images": 3
+    },
+    "4": {
+      "images": 24,
+      "fruit_masks": 30,
+      "trunk_masks": 21,
+      "neg_images": 3
+    },
+    "5": {
+      "images": 24,
+      "fruit_masks": 20,
+      "trunk_masks": 21,
+      "neg_images": 3
+    },
+    "6": {
+      "images": 24,
+      "fruit_masks": 29,
+      "trunk_masks": 21,
+      "neg_images": 3
+    }
+  },
+  "val": {
+    "7": {
+      "images": 18,
+      "fruit_masks": 18,
+      "trunk_masks": 15,
+      "neg_images": 3
+    },
+    "8": {
+      "images": 18,
+      "fruit_masks": 21,
+      "trunk_masks": 15,
+      "neg_images": 3
+    }
+  },
+  "debug": {
+    "11": {
+      "images": 18,
+      "fruit_masks": 12,
+      "trunk_masks": 15,
+      "neg_images": 3
+    },
+    "12": {
+      "images": 18,
+      "fruit_masks": 18,
+      "trunk_masks": 15,
+      "neg_images": 3
+    },
+    "13": {
+      "images": 18,
+      "fruit_masks": 12,
+      "trunk_masks": 15,
+      "neg_images": 3
+    }
+  }
+}

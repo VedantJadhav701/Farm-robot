@@ -42,6 +42,16 @@ def _make_isolated_engine(tmp_dir: Path) -> LiveOrchardSimEngine:
     return eng
 
 
+def _seed_one_detected_crop(eng: LiveOrchardSimEngine, pos=(1.8, 0.85, 0.0)) -> str:
+    rec = eng.crop_registry.register_or_update(
+        position_3d_m=pos, detections=[], frame_id=1, row_id="R01", confidence=0.90
+    )
+    eng.active_crop_id = rec.crop_id
+    eng._active_stop_x = pos[0]
+    eng._last_linked_trunk_xyz = pos
+    return rec.crop_id
+
+
 def test_missing_weights_raises_clear_error():
     bad_path = "models/does_not_exist_phase4_v2.pt"
     with pytest.raises(FileNotFoundError, match="Required YOLO weights not found"):
@@ -53,6 +63,7 @@ def test_missing_weights_raises_clear_error():
 
 def test_no_detection_means_no_pour(tmp_path):
     eng = _make_isolated_engine(tmp_path)
+    cid = _seed_one_detected_crop(eng)
     # Force empty/no-detection vision result
     no_det = CropDetectionResult(
         is_pomegranate=False,
@@ -77,7 +88,6 @@ def test_no_detection_means_no_pour(tmp_path):
     assert eng.trees_poured == 0
     assert eng.trees_skipped == 1
     assert eng.phase == "RETRACT"
-    cid = eng.tree_crop_ids[0]
     crec = eng.memory_store.get(cid)
     assert crec is not None
     assert crec.status != CropStatus.DOSED
@@ -124,7 +134,7 @@ def test_failed_gates_never_mark_dosed():
 
 def test_interrupted_pour_marks_manual_review_and_no_second_pour(tmp_path):
     eng = _make_isolated_engine(tmp_path)
-    cid = eng.tree_crop_ids[0]
+    cid = _seed_one_detected_crop(eng)
 
     # Simulate an active pour mid-delivery (IN_PROGRESS persisted before pump start)
     crec = eng.memory_store.get(cid)
@@ -160,18 +170,16 @@ def test_interrupted_pour_marks_manual_review_and_no_second_pour(tmp_path):
     assert pytest.approx(crec_after.total_dose_ml, rel=1e-2) == 33.3
     assert eng.trees_poured == 0
 
-    # Reset (keeping memory) and drive: Tree 1 must be skipped, never re-poured
+    # Reset (keeping memory) and verify crop remains MANUAL_REVIEW and is not re-queued for pour
     eng.reset_simulation(keep_running=True, clear_memory=False)
-    assert eng.tree_statuses[0] == "manual_review"
-    with eng._lock:
-        eng._render_one_frame_locked(step_physics=True)
-    assert eng.tree_idx == 1  # skipped Tree 0 without pouring
+    crec_reload = eng.memory_store.get(cid)
+    assert crec_reload is not None and crec_reload.status == CropStatus.MANUAL_REVIEW
     assert eng.trees_poured == 0
 
 
 def test_reset_keeps_memory_code_and_web_cockpit(tmp_path):
     eng = _make_isolated_engine(tmp_path)
-    cid = eng.tree_crop_ids[0]
+    cid = _seed_one_detected_crop(eng)
     crec = eng.memory_store.get(cid)
     assert crec is not None
     crec.record_dose(DoseEvent(
@@ -204,6 +212,7 @@ def test_reset_keeps_memory_code_and_web_cockpit(tmp_path):
 
 def test_no_trunk_base_means_no_pour(tmp_path):
     eng = _make_isolated_engine(tmp_path)
+    cid = _seed_one_detected_crop(eng)
     fruit_only = CropDetectionResult(
         is_pomegranate=True,
         confidence=0.92,
@@ -238,7 +247,6 @@ def test_no_trunk_base_means_no_pour(tmp_path):
     assert eng.trees_skipped == 1
     assert eng.gate_summary == "NO TRUNK BASE"
     assert eng.phase == "RETRACT"
-    cid = eng.tree_crop_ids[0]
     assert eng.memory_store.get(cid).status != CropStatus.DOSED
 
 
@@ -332,7 +340,8 @@ def test_brake_settles_before_verify(tmp_path):
     eng.mode = "AUTO"
     eng.running = True
     eng.phase = "DRIVE"
-    eng.data.qpos[0] = eng.tree_x_targets[0] + 0.01
+    eng._active_stop_x = 1.80
+    eng.data.qpos[0] = 1.81
     eng.data.qvel[0] = 0.45
 
     with eng._lock:

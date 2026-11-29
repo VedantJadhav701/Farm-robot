@@ -181,6 +181,8 @@ class LLMBrainSupervisor:
                     data = json.loads(resp.read().decode("utf-8"))
                     return data.get("response", "")
             except Exception as e:
+                if self.require_llm:
+                    raise RuntimeError(f"Ollama query failed ({e}); rule_fallback is disabled.") from e
                 logger.warning(f"Ollama query failed ({e}); using rule fallback.")
                 return None
         return None

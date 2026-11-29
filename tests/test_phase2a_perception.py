@@ -19,6 +19,9 @@ from src.perception.sim_depth_3d import (
     depth_buffer_to_meters,
     pixel_depth_to_world_xyz,
     link_fruit_and_trunk_to_same_tree,
+    estimate_trunk_3d_from_mask,
+    MultiFrameTrunkFuser,
+    is_valid_trunk_detection,
 )
 from src.sim.live_sim_engine import LiveOrchardSimEngine
 from src.sim.orchard_world_gen import generate_orchard_xml
@@ -34,6 +37,15 @@ def test_require_llm_forbids_rule_fallback(monkeypatch):
 
     with pytest.raises(RuntimeError, match="rule_fallback is disabled"):
         LiveOrchardSimEngine(config=SimConfig(require_llm=True))
+
+
+def test_ollama_timeout_mid_run_forbids_rule_fallback(monkeypatch):
+    monkeypatch.setattr(LLMBrainSupervisor, "_check_ollama", lambda self: True)
+    brain = LLMBrainSupervisor(backend="ollama", require_llm=True)
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *_a, **_kw: (_ for _ in ()).throw(TimeoutError("timed out")))
+    with pytest.raises(RuntimeError, match="rule_fallback is disabled"):
+        brain._query_slm("sys", "user")
 
 
 def test_mujoco_depth_projection_and_tree_linking(tmp_path):
@@ -85,3 +97,67 @@ def test_mujoco_depth_projection_and_tree_linking(tmp_path):
 
     # Unlinked: trunk only without fruit returns None
     assert link_fruit_and_trunk_to_same_tree(m, d, cam_left, dm, dets[:1]) is None
+
+
+def test_mask_3d_trunk_base_ground_plane_and_fusion(tmp_path):
+    xml_path = tmp_path / "seeded_mask_test.xml"
+    info = generate_orchard_xml(str(xml_path), seed=42, n_rows=1, trees_per_row=2)
+    m = mujoco.MjModel.from_xml_path(str(xml_path))
+    d = mujoco.MjData(m)
+    r = mujoco.Renderer(m, 480, 640)
+    cam_left = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_CAMERA, "rover_orchard_cam")
+    t0 = [o for o in info["objects"] if o.kind == "pomegranate_tree"][0]
+    d.qpos[0] = t0.pos_m[0]
+    mujoco.mj_forward(m, d)
+
+    r.enable_depth_rendering()
+    r.update_scene(d, camera=cam_left)
+    dm = depth_buffer_to_meters(m, r.render())
+    r.disable_depth_rendering()
+
+    r.enable_segmentation_rendering()
+    r.update_scene(d, camera=cam_left)
+    seg = r.render()
+    r.disable_segmentation_rendering()
+    r.close()
+
+    gids = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, gn) for gn in t0.trunk_geom_names]
+    tmask = np.isin(seg[:, :, 0], [g for g in gids if g >= 0])
+    import cv2
+    contours, _ = cv2.findContours(tmask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    largest = max(contours, key=cv2.contourArea)
+    x, y, bw, bh = cv2.boundingRect(largest)
+    poly = [(int(px), int(py)) for px, py in largest.reshape(-1, 2)]
+
+    tr_det = DetectedObject(
+        class_id=3, class_name="trunk_base", confidence=0.95,
+        bbox_xyxy=(x, y, x + bw, y + bh), bbox_center=(x + bw // 2, y + bh // 2),
+        area_px=bw * bh, mask_polygon=poly,
+    )
+    est = estimate_trunk_3d_from_mask(m, d, cam_left, dm, tr_det)
+    assert est is not None
+    assert 0.04 <= est.estimated_width_m <= 0.22
+    assert est.n_ground_points >= 12
+    xy_err_cm = float(np.linalg.norm(np.array(est.xyz_m[:2]) - np.array(t0.trunk_base_m[:2])) * 100.0)
+    assert xy_err_cm <= 3.5
+
+    # Reject edge-clipped and too-high trunks
+    clipped = tr_det.model_copy(update={"bbox_xyxy": (0, y, 40, y + bh)})
+    assert is_valid_trunk_detection(clipped, 640, 480) is False
+    too_high = tr_det.model_copy(update={"bbox_xyxy": (200, 10, 240, 120)})
+    assert is_valid_trunk_detection(too_high, 640, 480) is False
+
+    # Multi-frame MAD outlier rejection
+    fuser = MultiFrameTrunkFuser()
+    fuser.add((1.80, 0.85, 0.09))
+    fuser.add((1.81, 0.84, 0.09))
+    fuser.add((1.79, 0.86, 0.09))
+    fuser.add((9.99, 9.99, 9.99))  # outlier
+    fused = fuser.fuse()
+    assert fused is not None
+    assert abs(fused[0] - 1.80) <= 0.02
+
+
+def test_no_tree_x_targets_in_engine():
+    assert not hasattr(SimConfig(), "use_seeded_world")
+    assert not hasattr(LiveOrchardSimEngine, "tree_x_targets")

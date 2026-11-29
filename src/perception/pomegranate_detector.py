@@ -35,6 +35,7 @@ class DetectedObject(BaseModel):
     bbox_xyxy: Tuple[int, int, int, int]     # (x1, y1, x2, y2) pixel coords
     bbox_center: Tuple[int, int]             # (cx, cy) pixel center
     area_px: int                             # bounding box area in pixels
+    mask_polygon: Optional[List[Tuple[int, int]]] = None  # optional segmentation polygon
 
 
 class CropDetectionResult(BaseModel):
@@ -265,7 +266,7 @@ class PomegranateVisionDetector:
         weed_detections: List[DetectedObject] = []
         tree_detections: List[DetectedObject] = []
 
-        for box in result.boxes:
+        for idx, box in enumerate(result.boxes):
             cls_id = int(box.cls[0])
             conf = float(box.conf[0])
             x1, y1, x2, y2 = [int(v) for v in box.xyxy[0]]
@@ -275,6 +276,12 @@ class PomegranateVisionDetector:
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
             area = (x2 - x1) * (y2 - y1)
 
+            mask_poly = None
+            if getattr(result, "masks", None) is not None and idx < len(result.masks.xy):
+                pts = result.masks.xy[idx]
+                if pts is not None and len(pts) >= 3:
+                    mask_poly = [(int(round(px)), int(round(py))) for px, py in pts]
+
             det = DetectedObject(
                 class_id=cls_id,
                 class_name=cls_name,
@@ -282,6 +289,7 @@ class PomegranateVisionDetector:
                 bbox_xyxy=(x1, y1, x2, y2),
                 bbox_center=(cx, cy),
                 area_px=area,
+                mask_polygon=mask_poly,
             )
             all_detections.append(det)
 
