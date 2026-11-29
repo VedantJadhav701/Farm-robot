@@ -230,7 +230,7 @@ def eval_c13_single_row_stopping() -> Dict[str, Any]:
         total_stops = 0
         prev_phase = eng.phase
 
-        for _ in range(4500):
+        for _ in range(9000):
             with eng._lock:
                 eng._render_one_frame_locked(step_physics=True)
                 if prev_phase != "VERIFY" and eng.phase == "VERIFY":

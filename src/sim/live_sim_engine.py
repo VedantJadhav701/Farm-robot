@@ -103,6 +103,8 @@ class LiveOrchardSimEngine:
         self._last_depth_m: Optional[np.ndarray] = None
         self._last_linked_trunk_xyz: Optional[Tuple[float, float, float]] = None
         self._trunk_fuser = MultiFrameTrunkFuser()
+        self._handled_crop_ids: set[str] = set()
+        self._handled_positions: List[Tuple[float, float]] = []
         self.home_q = self.kin.home_q.copy()
         self.pour_arm_q = np.array([1.45, 0.95, -0.55, 0.0, -0.45, 0.0], dtype=np.float64)
 
@@ -240,6 +242,8 @@ class LiveOrchardSimEngine:
             self._active_stop_x = None
             self._last_linked_trunk_xyz = None
             self._trunk_fuser.reset()
+            self._handled_crop_ids.clear()
+            self._handled_positions.clear()
             self._mission_start_mono = time.monotonic() if keep_running else None
             self._mission_elapsed_s = 0.0
             self.estop = False
@@ -826,6 +830,12 @@ class LiveOrchardSimEngine:
                         self._arm_extended = False
                         self.tracker.reset_lock()
                         self._active_auth = None
+                        if self.active_crop_id:
+                            self._handled_crop_ids.add(self.active_crop_id)
+                        if self._last_linked_trunk_xyz is not None:
+                            self._handled_positions.append((self._last_linked_trunk_xyz[0], self._last_linked_trunk_xyz[1]))
+                        elif self._active_stop_x is not None:
+                            self._handled_positions.append((self._active_stop_x, 0.85))
                         self._active_stop_x = None
                         self.active_crop_id = None
                         self._last_linked_trunk_xyz = None
@@ -889,14 +899,22 @@ class LiveOrchardSimEngine:
                 )
                 if linked is not None and self._last_vision.is_pomegranate:
                     _tr_det, tw_xyz, _fruits = linked
+                    already_handled_pos = any(
+                        np.hypot(tw_xyz[0] - hx, tw_xyz[1] - hy) < self.config.dedup_radius_m
+                        for hx, hy in self._handled_positions
+                    )
                     existing = self.memory_store.find_nearest(tw_xyz, radius_m=self.config.dedup_radius_m)
-                    if existing is None or (
-                        existing.status not in (
-                            CropStatus.DOSED, CropStatus.COMPLETED, CropStatus.MANUAL_REVIEW,
-                            CropStatus.IN_PROGRESS, CropStatus.RETRY_QUEUED, CropStatus.SKIPPED,
+                    is_done_or_handled = already_handled_pos or (
+                        existing is not None and (
+                            existing.crop_id in self._handled_crop_ids
+                            or existing.status in (
+                                CropStatus.DOSED, CropStatus.COMPLETED, CropStatus.MANUAL_REVIEW,
+                                CropStatus.IN_PROGRESS, CropStatus.RETRY_QUEUED, CropStatus.SKIPPED,
+                            )
+                            or existing.was_dosed_today()
                         )
-                        and not existing.was_dosed_today()
-                    ):
+                    )
+                    if not is_done_or_handled:
                         rec = self.crop_registry.register_or_update(
                             position_3d_m=tw_xyz,
                             detections=self._last_vision.all_detections,
@@ -904,7 +922,7 @@ class LiveOrchardSimEngine:
                             row_id="R01",
                             confidence=self._last_vision.confidence,
                         )
-                        if self._active_stop_x is None and self.phase == "DRIVE" and tw_xyz[0] >= rover_x - 0.15:
+                        if self._active_stop_x is None and self.phase == "DRIVE" and tw_xyz[0] >= rover_x - 0.10:
                             self._active_stop_x = tw_xyz[0]
                             self.active_crop_id = rec.crop_id
                             self._last_linked_trunk_xyz = tw_xyz

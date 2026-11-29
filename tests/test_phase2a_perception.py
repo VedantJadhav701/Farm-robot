@@ -161,3 +161,49 @@ def test_mask_3d_trunk_base_ground_plane_and_fusion(tmp_path):
 def test_no_tree_x_targets_in_engine():
     assert not hasattr(SimConfig(), "use_seeded_world")
     assert not hasattr(LiveOrchardSimEngine, "tree_x_targets")
+
+
+def test_live_20_tree_unique_stops_no_doubles_no_misses():
+    import tempfile
+    from src.memory import CropMemoryStore
+
+    weights = Path("models/sim_yolo/best_sim_seg.pt")
+    if not weights.exists():
+        pytest.skip("best_sim_seg.pt not available")
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        cfg = SimConfig(
+            weights_path=str(weights),
+            world_seed=55,
+            n_rows=1,
+            trees_per_row=20,
+            confidence_threshold=0.70,
+        )
+        eng = LiveOrchardSimEngine(config=cfg)
+        eng.memory_store = CropMemoryStore(db_path=f"{tmp}/db.sqlite", json_dir=f"{tmp}/json")
+        eng.crop_registry.memory = eng.memory_store
+        eng.reset_simulation(keep_running=True, clear_memory=False)
+        eng.mode = "AUTO"
+
+        info = generate_orchard_xml(f"{tmp}/gt_55.xml", seed=55, n_rows=1, trees_per_row=20)
+        gt_trees = [o for o in info["objects"] if o.kind == "pomegranate_tree"]
+
+        stops_at_tree = []
+        prev_phase = eng.phase
+        for _ in range(9000):
+            with eng._lock:
+                eng._render_one_frame_locked(step_physics=True)
+                if prev_phase != "VERIFY" and eng.phase == "VERIFY":
+                    rx = float(eng.data.qpos[0])
+                    nearest = min(gt_trees, key=lambda t: abs(t.trunk_base_m[0] - rx))
+                    stops_at_tree.append(nearest.obj_id)
+                prev_phase = eng.phase
+                if eng.phase in ("FIELD COMPLETE", "STALL_FAULT", "INSTABILITY_FAULT"):
+                    break
+
+        assert eng.phase == "FIELD COMPLETE"
+        double_stops = len(stops_at_tree) - len(set(stops_at_tree))
+        missed_trees = len(gt_trees) - len(set(stops_at_tree))
+        assert double_stops == 0, f"double_stops={double_stops}"
+        assert missed_trees == 0, f"missed_trees={missed_trees}"
+        assert len(stops_at_tree) == 20, f"total_stops={len(stops_at_tree)}"

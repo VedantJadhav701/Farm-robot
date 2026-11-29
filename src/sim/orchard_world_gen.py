@@ -113,10 +113,10 @@ def generate_orchard_xml(
         cam_dx = cam_dy = cam_dz = pitch_j = yaw_j = roll_j = 0.0
 
     cam_left_axes = _camera_xyaxes_looking_y(
-        sign_y=1.0, pitch_down_deg=16.0 + pitch_j, yaw_jitter_deg=yaw_j, roll_jitter_deg=roll_j
+        sign_y=1.0, pitch_down_deg=22.0 + pitch_j, yaw_jitter_deg=yaw_j, roll_jitter_deg=roll_j
     )
     cam_right_axes = _camera_xyaxes_looking_y(
-        sign_y=-1.0, pitch_down_deg=16.0 - pitch_j, yaw_jitter_deg=-yaw_j, roll_jitter_deg=-roll_j
+        sign_y=-1.0, pitch_down_deg=22.0 - pitch_j, yaw_jitter_deg=-yaw_j, roll_jitter_deg=-roll_j
     )
 
     gt_objects: List[WorldObjectGT] = []
@@ -211,7 +211,7 @@ def generate_orchard_xml(
         ry = row_y_start + r_idx * row_spacing_m
         for w_i in range(n_weeds):
             wx = rng.uniform(1.0, max_x - 1.5)
-            wy = ry - rng.uniform(0.28, 0.55)
+            wy = ry - rng.uniform(0.16, 0.32)
             wid = f"weed_r{r_idx}_{w_i}"
             bodies_xml.append(f"""    <body name="{wid}" pos="{wx:.3f} {wy:.3f} 0.01">
       <geom type="capsule" fromto="0 0 0 -0.05 0.03 0.12" size="0.015" material="mat_weed"/>
@@ -243,7 +243,7 @@ def generate_orchard_xml(
 
         for k_i in range(n_rocks):
             kx = rng.uniform(1.2, max_x - 1.2)
-            ky = ry - rng.uniform(0.32, 0.55)
+            ky = ry - rng.uniform(0.16, 0.28)
             kid = f"rock_r{r_idx}_{k_i}"
             bodies_xml.append(f"""    <body name="{kid}" pos="{kx:.3f} {ky:.3f} 0.04">
       <geom type="ellipsoid" size="0.09 0.07 0.05" material="mat_rock"/>
@@ -262,6 +262,7 @@ def generate_orchard_xml(
   <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast"/>
 
   <visual>
+    <map znear="0.0005" zfar="2.0"/>
     <headlight ambient="{amb:.2f} {amb:.2f} {amb:.2f}" diffuse="{diff*tint_r:.2f} {diff*tint_g:.2f} {diff*tint_b:.2f}" specular="0.25 0.25 0.25"/>
     <rgba haze="0.82 0.88 0.94 1"/>
     <global fovy="68" offwidth="1280" offheight="720"/>

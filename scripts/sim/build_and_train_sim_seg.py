@@ -20,9 +20,9 @@ import numpy as np
 
 from src.sim.orchard_world_gen import generate_orchard_xml
 
-TRAIN_SEEDS = [1, 2, 3, 4, 5, 6]
-VAL_SEEDS = [7, 8]
-DEBUG_SEEDS = [11, 12, 13]
+TRAIN_SEEDS = list(range(1, 17))  # 16 diverse seeds
+VAL_SEEDS = [17, 18, 19]
+DEBUG_SEEDS = [101, 102]  # Debug only (Step 4 uses 5+ brand-new seeds 201..205)
 
 DATASET_DIR = Path("data/sim_yolo_dataset")
 SAMPLES_DIR = Path("output/phase2a_v2_samples")
@@ -100,7 +100,7 @@ def generate_split(seeds: List[int], split_name: str, save_samples: bool = False
         row1_trees = [t for t in trees if t.row_id == "R02"]
 
         seed_stat = {"images": 0, "fruit_masks": 0, "trunk_masks": 0, "neg_images": 0}
-        offsets = [-0.30, 0.0, 0.25] if split_name == "train" else [-0.15, 0.0]
+        offsets = [-0.45, -0.30, -0.15, 0.0, 0.20] if split_name == "train" else [-0.20, 0.0]
 
         def _capture_view(rover_x: float, rover_y: float, rover_yaw: float, cam_id: int, tree_list, tag: str):
             nonlocal samples_saved
@@ -219,7 +219,7 @@ def main():
     proj = Path("runs/sim_seg").resolve()
     model.train(
         data=str(yaml_path.resolve()),
-        epochs=35,
+        epochs=40,
         imgsz=640,
         batch=16,
         project=str(proj),
@@ -231,6 +231,25 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(proj / "pomegranate_sim_seg/weights/best.pt", out_dir / "best_sim_seg.pt")
     print("Saved models/sim_yolo/best_sim_seg.pt successfully.")
+
+    # Print learning curve from results.csv
+    res_csv = proj / "pomegranate_sim_seg/results.csv"
+    if res_csv.exists():
+        import csv
+        rows = list(csv.DictReader(res_csv.open(encoding="utf-8")))
+        curve = []
+        for r in rows:
+            ep = int(float(r["epoch"].strip()))
+            if ep in (1, 5, 10, 15, 20, 25, 30, 35, 40):
+                curve.append({
+                    "epoch": ep,
+                    "box_mAP50": round(float(r.get("metrics/mAP50(B)", 0.0)), 4),
+                    "mask_mAP50": round(float(r.get("metrics/mAP50(M)", 0.0)), 4),
+                    "box_R": round(float(r.get("metrics/recall(B)", 0.0)), 4),
+                    "mask_R": round(float(r.get("metrics/recall(M)", 0.0)), 4),
+                })
+        Path("output/phase2a_v3_learning_curve.json").write_text(json.dumps(curve, indent=2), encoding="utf-8")
+        print("LEARNING CURVE:", json.dumps(curve, indent=2))
 
 
 if __name__ == "__main__":
