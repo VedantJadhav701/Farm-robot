@@ -1,0 +1,26 @@
+{
+  "closed": {
+    "viewer_open": false,
+    "seed": 42,
+    "trees_per_row": 3,
+    "wall_s": 214.45,
+    "sim_time": 22.5,
+    "phase": "FIELD COMPLETE",
+    "stops": 2,
+    "trees_poured": 0,
+    "trees_skipped": 3,
+    "delivered_ml": null
+  },
+  "open": {
+    "viewer_open": true,
+    "seed": 42,
+    "trees_per_row": 3,
+    "wall_s": 332.34,
+    "sim_time": 22.5,
+    "phase": "FIELD COMPLETE",
+    "stops": 2,
+    "trees_poured": 0,
+    "trees_skipped": 3,
+    "delivered_ml": null
+  }
+}

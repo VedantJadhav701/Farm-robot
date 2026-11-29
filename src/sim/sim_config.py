@@ -31,6 +31,8 @@ class SimConfig:
     trees_per_row: int = 8
     row_spacing_m: float = 4.5
     tree_spacing_m: float = 3.0
+    memory_db_path: str = "output/crop_memory.db"
+    memory_json_dir: str = "output/crop_records"
 
 
 def load_sim_config(config_path: Optional[str] = None) -> SimConfig:

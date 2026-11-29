@@ -104,6 +104,11 @@ class LiveOrchardSimEngine:
         self.cam_follow = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, "rover_follow_cam")
         self.cam_overview = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, "field_overview_cam")
         self.site_tool_tip = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "tool_tip")
+        self._arm_body_ids = [
+            mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, bname)
+            for bname in ("arm_base", "link_1", "link_2", "link_3", "link_4", "link_5", "link_6_flange")
+        ]
+        self._world_version_seq = 1
 
         self._row_end_x_m = self.config.trees_per_row * self.config.tree_spacing_m + 3.0
         self._active_stop_x: Optional[float] = None
@@ -123,7 +128,7 @@ class LiveOrchardSimEngine:
 
         # Persistent Crop Memory, Field Map, Agronomy KB & Brain v2
         self.memory_store = CropMemoryStore(
-            db_path="output/crop_memory.db", json_dir="output/crop_records"
+            db_path=self.config.memory_db_path, json_dir=self.config.memory_json_dir
         )
         self.crop_registry = CropRegistry(field_id="F01", memory_store=self.memory_store)
         self.field_map = FieldMap(field_id="F01")
@@ -136,6 +141,7 @@ class LiveOrchardSimEngine:
 
         self._lock = threading.Lock()
         self._jpeg_lock = threading.Lock()
+        self._viz_cache: Optional[Dict[str, Any]] = None
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._latest_jpeg: Optional[bytes] = None
@@ -265,6 +271,7 @@ class LiveOrchardSimEngine:
             self._handled_crop_ids.clear()
             self._handled_positions.clear()
             self._last_skip_reason = ""
+            self._world_version_seq += 1
             self._mission_start_mono = time.monotonic() if keep_running else None
             self._mission_elapsed_s = 0.0
             self.estop = False
@@ -503,6 +510,186 @@ class LiveOrchardSimEngine:
             "trees": trees,
             "obstacles": obstacles,
         }
+
+    def _map_phase_to_viewer_state(self) -> str:
+        """Pure read-only projection of internal phase onto the 8 viewer states."""
+        p = self.phase
+        if p in ("DRIVE", "RECHECK", "MANUAL_DRIVE"):
+            return "DRIVE"
+        if p == "BRAKE":
+            return "BRAKE"
+        if p == "VERIFY":
+            return "VERIFY"
+        if p == "EXTEND_POUR":
+            if self._pumping_active:
+                return "POUR"
+            if self._poured_flow_ml > 0.0:
+                return "CONFIRM"
+            if self._ibvs_aligned and self._arm_extended:
+                return "SAFETY"
+            return "ALIGN"
+        if p == "MANUAL_POUR":
+            return "POUR"
+        if p == "RETRACT":
+            return "RETRACT"
+        # PAUSED, FIELD COMPLETE, E-STOP, STALL_FAULT, INSTABILITY_FAULT
+        return "BRAKE"
+
+    def _build_viz_snapshot_unlocked(self) -> Dict[str, Any]:
+        """Build read-only VIEWER_CONTRACT.md payload (caller holds self._lock)."""
+        qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
+        yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
+
+        arm_pts = [
+            [round(float(v), 4) for v in self.data.xpos[bid]]
+            for bid in self._arm_body_ids
+            if bid >= 0
+        ]
+        if self.site_tool_tip >= 0:
+            arm_pts.append([round(float(v), 4) for v in self.data.site_xpos[self.site_tool_tip]])
+
+        trees_world = []
+        obs_world = []
+        for o in self._world_info.get("objects", []):
+            if o.kind == "pomegranate_tree":
+                trees_world.append({
+                    "x": round(o.pos_m[0], 4),
+                    "y": round(o.pos_m[1], 4),
+                    "radius": round(max(0.45, o.trunk_radius_m * 10.0), 3),
+                    "fruits": [[round(v, 4) for v in fp] for fp in o.fruit_positions_m],
+                })
+            else:
+                obs_world.append({
+                    "kind": o.kind,
+                    "x": round(o.pos_m[0], 4),
+                    "y": round(o.pos_m[1], 4),
+                })
+
+        max_x = self.config.trees_per_row * self.config.tree_spacing_m + 3.0
+        drip_lines = [
+            [-1.0, round(0.85 + r_idx * self.config.row_spacing_m - 0.04, 3), round(max_x + 1.0, 2), round(0.85 + r_idx * self.config.row_spacing_m - 0.04, 3)]
+            for r_idx in range(self.config.n_rows)
+        ]
+
+        rx = float(self.data.qpos[0])
+        active_trk = None
+        if self._last_linked_trunk_xyz is not None and self._evidence_tracker.tracks:
+            active_trk = min(
+                self._evidence_tracker.tracks,
+                key=lambda t: np.hypot(t.trunk_xyz_m[0] - self._last_linked_trunk_xyz[0], t.trunk_xyz_m[1] - self._last_linked_trunk_xyz[1]),
+            )
+        elif self._evidence_tracker.tracks:
+            cand = [t for t in self._evidence_tracker.tracks if abs(t.trunk_xyz_m[0] - rx) <= 1.25]
+            if cand:
+                active_trk = min(cand, key=lambda t: abs(t.trunk_xyz_m[0] - rx))
+
+        track_block = None
+        trunk_base_est = None
+        if active_trk is not None:
+            trunk_base_est = [round(float(v), 4) for v in active_trk.trunk_xyz_m]
+            track_block = {
+                "crop_id": self.active_crop_id or f"track_{active_trk.track_id}",
+                "x": round(float(active_trk.trunk_xyz_m[0]), 4),
+                "y": round(float(active_trk.trunk_xyz_m[1]), 4),
+                "radius": 0.45,
+                "fruit_conf": round(float(max(active_trk.fruit_confs)), 3) if active_trk.fruit_confs else None,
+                "trunk_conf": round(float(active_trk.max_trunk_conf), 3),
+            }
+        elif self._last_linked_trunk_xyz is not None:
+            trunk_base_est = [round(float(v), 4) for v in self._last_linked_trunk_xyz]
+
+        pour_target_est = (
+            [round(float(v), 4) for v in self._last_linked_trunk_xyz]
+            if self._last_linked_trunk_xyz is not None
+            else None
+        )
+
+        auth = self._active_auth
+        slm_block = (
+            {
+                "decision": "APPROVE" if auth.authorized else "REJECT",
+                "reason": auth.decision_reasoning,
+            }
+            if auth is not None
+            else None
+        )
+
+        crops_list = self.memory_store.get_all_by_field("F01")
+        mission_crops = [
+            {
+                "crop_id": c.crop_id,
+                "x": round(float(c.position_m[0]), 3),
+                "y": round(float(c.position_m[1]), 3),
+                "status": c.status.value.upper(),
+            }
+            for c in crops_list
+        ]
+        delivered = (
+            round(float(self._poured_flow_ml), 2)
+            if (self._pumping_active or self._poured_flow_ml > 0.0)
+            else None
+        )
+        total_litres = round(sum(float(c.total_dose_ml) for c in crops_list) / 1000.0, 3)
+
+        last_log = self.logs[-1] if self.logs else ""
+        msg = f"[{self.phase}] {self._last_skip_reason or last_log}".strip()
+
+        return {
+            "meta": {
+                "running": bool(self.running),
+                "sim_time": round(float(self.data.time), 3),
+                "commit": self._git_commit,
+                "seed": self.config.world_seed,
+                "stage": "Phase 2A-v3 - pouring not verified",
+                "vision_model": Path(self.config.weights_path).name,
+                "slm_backend": self.brain.backend,
+                "camera_url": "/sim/onboard_stream",
+                "controls": [],
+            },
+            "world": {
+                "version": f"seed{self.config.world_seed}_v{self._world_version_seq}",
+                "trees": trees_world,
+                "obstacles": obs_world,
+                "drip_lines": drip_lines,
+            },
+            "robot": {
+                "x": round(float(self.data.qpos[0]), 4),
+                "y": round(float(self.data.qpos[1]), 4),
+                "yaw": round(yaw, 4),
+                "arm": arm_pts,
+                "pumping": bool(self._pumping_active),
+            },
+            "person": None,
+            "brain": {
+                "state": self._map_phase_to_viewer_state(),
+                "message": msg,
+                "track": track_block,
+                "trunk_base": trunk_base_est,
+                "pour_target": pour_target_est,
+                "tool_error_cm": round(float(self._ibvs_error_cm), 2) if self._ibvs_error_cm is not None else None,
+                "slm": slm_block,
+                "gates": list(self.gate_details),
+            },
+            "mission": {
+                "total": self.config.n_rows * self.config.trees_per_row,
+                "delivered_ml": delivered,
+                "target_ml": round(float(self.dose_ml), 1),
+                "total_litres": total_litres,
+                "crops": mission_crops,
+            },
+        }
+
+    def get_viz_snapshot(self) -> Dict[str, Any]:
+        """Read-only, non-blocking VIEWER_CONTRACT.md payload for GET /sim/viz."""
+        if self._thread is not None and self._thread.is_alive():
+            with self._jpeg_lock:
+                if self._viz_cache is not None:
+                    return self._viz_cache
+        with self._lock:
+            snap = self._build_viz_snapshot_unlocked()
+        with self._jpeg_lock:
+            self._viz_cache = snap
+        return snap
 
     def get_3d_telemetry(self) -> Dict[str, Any]:
         with self._lock:
@@ -1117,17 +1304,27 @@ class LiveOrchardSimEngine:
         panel = np.hstack([world_bgr, onboard_ann])
         ok, buf = cv2.imencode(".jpg", panel, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
         ok_ob, buf_ob = cv2.imencode(".jpg", cv2.resize(onboard_ann, (400, 300)), [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+        viz_snap = self._build_viz_snapshot_unlocked()
         with self._jpeg_lock:
             if ok:
                 self._latest_jpeg = buf.tobytes()
             if ok_ob:
                 self._latest_onboard_jpeg = buf_ob.tobytes()
+            self._viz_cache = viz_snap
 
     def _loop(self):
         next_t = time.perf_counter()
         while not self._stop_event.is_set():
-            with self._lock:
-                self._render_one_frame_locked(step_physics=self.running and not self.estop)
+            try:
+                with self._lock:
+                    self._render_one_frame_locked(step_physics=self.running and not self.estop)
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                with self._lock:
+                    self._log(f"[ERR] Sim loop exception: {e}")
+                    self.running = False
+                break
             next_t += 1.0 / self.SIM_HZ if self.running else 0.05
             sleep_s = next_t - time.perf_counter()
             if sleep_s > 0:

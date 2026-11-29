@@ -13,6 +13,7 @@ import asyncio
 import base64
 from contextlib import closing
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Optional, List, Literal
@@ -240,12 +241,16 @@ def get_audit_log(limit: int = Query(default=10, ge=1, le=500)):
 #  LIVE FULL-FIELD 3D MUJOCO SIMULATION WEB COCKPIT (/sim)
 # ═══════════════════════════════════════════════════════════════
 
+_sim_engine_lock = threading.Lock()
+
+
 def get_sim_engine() -> LiveOrchardSimEngine:
-    if "sim_engine" not in _state:
-        eng = LiveOrchardSimEngine()
-        eng.start_background_loop()
-        _state["sim_engine"] = eng
-    return _state["sim_engine"]
+    with _sim_engine_lock:
+        if "sim_engine" not in _state:
+            eng = LiveOrchardSimEngine()
+            eng.start_background_loop()
+            _state["sim_engine"] = eng
+        return _state["sim_engine"]
 
 
 class SimControlRequest(BaseModel):
@@ -267,6 +272,19 @@ def sim_cockpit():
     if not html_path.exists():
         raise HTTPException(status_code=404, detail="Simulation cockpit not found")
     return html_path.read_text(encoding="utf-8")
+
+
+@app.get("/sim3d", response_class=HTMLResponse)
+def sim3d_viewer():
+    html_path = Path("src/api/static/sim3d.html")
+    if not html_path.exists():
+        raise HTTPException(status_code=404, detail="sim3d.html not found")
+    return html_path.read_text(encoding="utf-8")
+
+
+@app.get("/sim/viz")
+def sim_viz():
+    return get_sim_engine().get_viz_snapshot()
 
 
 @app.get("/sim/state")

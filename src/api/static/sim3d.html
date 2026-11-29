@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orchard live 3D viewer</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#bcd9ee;font:14px system-ui,sans-serif;color:#fff}
+canvas{width:100%;height:100%;display:block;touch-action:none}
+.box{position:fixed;background:rgba(14,22,18,.84);border-radius:10px;padding:10px 12px}
+#info{top:10px;left:10px;width:260px;max-height:calc(100% - 100px);overflow:auto}
+#steps div{padding:2px 6px;border-radius:4px;opacity:.55}#steps div.on{opacity:1;background:#1f8a4c}
+#stats,#brain{margin-top:8px;line-height:1.55;white-space:pre-line}#msg{margin-top:6px;color:#ffd75e}
+#link{position:fixed;top:10px;left:50%;transform:translateX(-50%);padding:6px 14px;border-radius:8px;background:#b3261e;font-weight:600;white-space:nowrap}
+#link.ok{background:#1f8a4c}
+#cam{position:fixed;top:10px;right:10px;width:min(360px,32vw);border-radius:8px;border:2px solid #0e1612;display:none}
+#bar{left:10px;right:10px;bottom:10px;display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+button{background:#2b3a33;color:#fff;border:1px solid #5a6f64;border-radius:7px;padding:7px 11px;font:inherit;cursor:pointer}
+button.on{background:#1f8a4c}button.stop{background:#b3261e;font-weight:700}
+@media(max-width:700px){#info{width:180px;font-size:12px;top:50px}button{padding:6px 8px;font-size:12px}}
+</style></head><body>
+<canvas id="c" aria-label="Live 3D view of the orchard simulation"></canvas>
+<div id="link" role="status">Not connected</div><img id="cam" alt="Robot camera feed">
+<div class="box" id="info"><div id="steps"></div><div id="stats"></div><div id="brain"></div><div id="msg"></div></div>
+<div class="box" id="bar">
+<button data-a="start">Start</button><button data-a="pause">Pause</button><button data-a="estop" class="stop">E-STOP</button>
+<button data-v="chase" class="on">Follow</button><button data-v="field">Full field</button><button data-v="drone">Top view</button><button data-v="onboard">Robot view</button>
+<button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button>
+<button data-a="add_person" hidden>Add person</button><button data-a="remove_person" hidden>Remove person</button><button data-a="restart" hidden>Restart robot</button><button data-a="reset">Reset (keeps memory)</button></div>
+<script>
+"use strict";
+/* VIEWER ONLY. No navigation, detection, pouring or memory logic lives here.
+   Everything shown comes from GET /sim/viz (see VIEWER_CONTRACT.md). */
+const Q=new URLSearchParams(location.search),FEED=Q.get("feed")||"/sim/viz",CTRL=Q.get("control")||"/sim/control";
+const $=id=>document.getElementById(id);
+const STEPS=["DRIVE","BRAKE","VERIFY","ALIGN","SAFETY","POUR","CONFIRM","RETRACT"];
+let D=null,lastOk=0,lastTime=null,lastChange=0,err="",ctrlMsg="",clock=0,worldKey=null;
+const num=v=>typeof v==="number"&&isFinite(v);
+const pt=p=>Array.isArray(p)&&p.length>=3&&p.every(num);
+const xy=o=>o&&num(o.x)&&num(o.y);
+
+/* ---------- 3D ---------- */
+const cv=$("c"),gl=cv.getContext("webgl",{antialias:true});
+if(!gl){$("link").textContent="WebGL is not available in this browser";throw new Error("no webgl")}
+function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o));return o}
+const pr=gl.createProgram();
+gl.attachShader(pr,sh(gl.VERTEX_SHADER,`attribute vec3 p,n,c;uniform mat4 vp,m;uniform vec3 tint;varying vec3 N,C,W;
+void main(){vec4 w=m*vec4(p,1.);vec3 s=vec3(dot(m[0].xyz,m[0].xyz),dot(m[1].xyz,m[1].xyz),dot(m[2].xyz,m[2].xyz));N=mat3(m[0].xyz,m[1].xyz,m[2].xyz)*(n/s);C=c*tint;W=w.xyz;gl_Position=vp*w;}`));
+gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,`precision mediump float;varying vec3 N,C,W;uniform vec3 eye;uniform float glow;
+void main(){vec3 n=normalize(N);float d=abs(dot(n,normalize(vec3(-.4,-.5,.8))));vec3 l=C*(.48+.2*max(n.z,0.)+.55*d);l=mix(l,C,glow);
+float f=clamp((distance(W,eye)-45.)/110.,0.,.75);gl_FragColor=vec4(mix(l,vec3(.74,.85,.93),f),1.);}`));
+gl.linkProgram(pr);gl.useProgram(pr);
+const A={p:gl.getAttribLocation(pr,"p"),n:gl.getAttribLocation(pr,"n"),c:gl.getAttribLocation(pr,"c")},U={};
+for(const k of["vp","m","tint","eye","glow"])U[k]=gl.getUniformLocation(pr,k);
+function sphere(a,b){const v=[],P=(i,j)=>{const t=i/a*6.28318531,f=j/b*3.14159265;return[Math.sin(f)*Math.cos(t),Math.sin(f)*Math.sin(t),Math.cos(f)]};
+ for(let i=0;i<a;i++)for(let j=0;j<b;j++)for(const q of[P(i,j),P(i,j+1),P(i+1,j+1),P(i,j),P(i+1,j+1),P(i+1,j)])v.push([q,q]);return v}
+function cyl(a){const v=[];for(let i=0;i<a;i++){const t=i/a*6.28318531,u=(i+1)/a*6.28318531,p=[Math.cos(t),Math.sin(t)],q=[Math.cos(u),Math.sin(u)];
+ const s=(k,z)=>[[k[0],k[1],z],[k[0],k[1],0]];v.push(s(p,0),s(q,0),s(q,1),s(p,0),s(q,1),s(p,1));
+ for(const[z,d]of[[0,-1],[1,1]])v.push([[0,0,z],[0,0,d]],[[p[0],p[1],z],[0,0,d]],[[q[0],q[1],z],[0,0,d]])}return v}
+function cube(){const v=[];for(let ax=0;ax<3;ax++)for(const d of[-1,1]){const n=[0,0,0];n[ax]=d;const u=(ax+1)%3,w=(ax+2)%3,P=(a,b)=>{const p=[0,0,0];p[ax]=d*.5;p[u]=a*.5;p[w]=b*.5;return[p,n]};
+ v.push(P(-1,-1),P(1,-1),P(1,1),P(-1,-1),P(1,1),P(-1,1))}return v}
+const SPH=sphere(10,7),LOW=sphere(6,4),CYL=cyl(10),BOX=cube();
+function buf(data){const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);return b}
+let world=null,B={x0:0,x1:20,y0:0,y1:10};
+function buildWorld(w){
+ const baked=[];let seed=7;const rnd=(a=0,b=1)=>{seed=(seed*16807)%2147483647;return a+(b-a)*(seed/2147483647)};
+ const bake=(mesh,pos,sc,col)=>{for(const[p,n]of mesh){const m=[n[0]/sc[0],n[1]/sc[1],n[2]/sc[2]],l=Math.hypot(...m)||1;baked.push(pos[0]+p[0]*sc[0],pos[1]+p[1]*sc[1],pos[2]+p[2]*sc[2],m[0]/l,m[1]/l,m[2]/l,...col)}};
+ const trees=(w.trees||[]).filter(xy),obs=(w.obstacles||[]).filter(xy),all=trees.concat(obs);
+ if(all.length){const X=all.map(o=>o.x),Y=all.map(o=>o.y);B={x0:Math.min(...X),x1:Math.max(...X),y0:Math.min(...Y),y1:Math.max(...Y)}}
+ const cx=(B.x0+B.x1)/2,cy=(B.y0+B.y1)/2,W=B.x1-B.x0+16,H=B.y1-B.y0+14;
+ bake(BOX,[cx,cy,-.1],[W+40,H+40,.2],[.62,.43,.28]);
+ for(let k=0;k<Math.min(3000,W*H*1.4);k++){const g=rnd()>.7;bake(LOW,[cx+rnd(-.5,.5)*W,cy+rnd(-.5,.5)*H,.01],[rnd(.03,.1),rnd(.03,.1),.025],g?[.38,.46,.2]:[.45,.31,.2])}
+ trees.forEach((t,i)=>{seed=1000+i*7919;const r=num(t.radius)?t.radius:1;
+  bake(CYL,[t.x,t.y,.012],[r*.95,r*.95,.004],[.34,.23,.15]);
+  for(let k=0;k<3;k++){const a=k*2.1+rnd();for(let s=0;s<5;s++)bake(CYL,[t.x+Math.cos(a)*s*.022,t.y+Math.sin(a)*s*.022,s*.2],[.055-.006*s,.055-.006*s,.23],[.34,.22,.13])}
+  bake(SPH,[t.x,t.y,1.45],[r*.68,r*.68,.55],[.13,.33,.1]);
+  for(let k=0;k<420;k++){let x,y,z,l;do{x=rnd(-1,1);y=rnd(-1,1);z=rnd(-1,1);l=Math.hypot(x,y,z)}while(l>1||l<.2);const q=rnd(.78,1.02)/l,g=rnd(.36,.66);
+   bake(LOW.slice(6,18),[t.x+x*q*r,t.y+y*q*r,1.45+z*q*.74],[rnd(.07,.14),rnd(.07,.14),rnd(.03,.1)],[g*.45,g,g*.2])}
+  /* fruit: exact positions from the simulator only; none are invented */
+  for(const f of(t.fruits||[]))if(pt(f)){bake(LOW,f,[.075,.075,.075],[.78,.05,.08]);bake(CYL,[f[0],f[1],f[2]+.065],[.022,.022,.04],[.55,.08,.05])}});
+ for(const o of obs){seed=Math.abs(Math.round(o.x*977+o.y*131))+1;if(o.kind==="rock")bake(LOW,[o.x,o.y,.08],[.24,.18,.13],[.55,.54,.5]);else{const b=o.kind==="bush",s=b?.3:.17;
+  for(let k=0;k<22;k++)bake(LOW,[o.x+rnd(-s,s),o.y+rnd(-s,s),rnd(.03,b?.45:.18)],[.09,.09,.05],b?[.14,.35,.25]:[.55,.72,.18])}}
+ for(const l of(w.drip_lines||[]))if(Array.isArray(l)&&l.length===4&&l.every(num)){const[a,b,c,d]=l;bake(BOX,[(a+c)/2,(b+d)/2,.04],[Math.abs(c-a)||.04,Math.abs(d-b)||.04,.04],[.08,.08,.08])}
+ if(world)gl.deleteBuffer(world.b);world={b:buf(baked),n:baked.length/9,stride:36}}
+const mk=m=>({b:buf(m.flatMap(([p,n])=>[...p,...n])),n:m.length,stride:24});
+const gS=mk(SPH),gC=mk(CYL),gB=mk(BOX);
+function bind(g){gl.bindBuffer(gl.ARRAY_BUFFER,g.b);for(const[k,o]of[["p",0],["n",12],["c",24]]){if(o<g.stride){gl.enableVertexAttribArray(A[k]);gl.vertexAttribPointer(A[k],3,gl.FLOAT,false,g.stride,o)}else{gl.disableVertexAttribArray(A[k]);gl.vertexAttrib3f(A[k],1,1,1)}}}
+function draw(g,m,col,glow=0){bind(g);gl.uniformMatrix4fv(U.m,false,m);gl.uniform3fv(U.tint,col);gl.uniform1f(U.glow,glow);gl.drawArrays(gl.TRIANGLES,0,g.n)}
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],norm=a=>{const l=Math.hypot(...a)||1;return a.map(v=>v/l)};
+const M=(a,b,c,p)=>[...a,0,...b,0,...c,0,...p,1];
+const ball=(p,r,c,g)=>draw(gS,M([r,0,0],[0,r,0],[0,0,r],p),c,g);
+function seg(p,q,r,c,g){const d=sub(q,p);if(Math.hypot(...d)<1e-5)return;const a=norm(d),u=norm(cross(a,Math.abs(a[2])>.9?[1,0,0]:[0,0,1])),v=cross(a,u);draw(gC,M(u.map(x=>x*r),v.map(x=>x*r),d,p),c,g)}
+function block(p,h,sx,sy,sz,c){const co=Math.cos(h),si=Math.sin(h);draw(gB,M([co*sx,si*sx,0],[-si*sy,co*sy,0],[0,0,sz],p),c)}
+function ring(x,y,z,r,c){for(let k=0;k<20;k++){const a=k*.314159,b=a+.314159;seg([x+Math.cos(a)*r,y+Math.sin(a)*r,z],[x+Math.cos(b)*r,y+Math.sin(b)*r,z],.025,c,1)}}
+function robot(){
+ const R=D.robot;if(!xy(R)||!num(R.yaw))return;
+ const co=Math.cos(R.yaw),si=Math.sin(R.yaw),L=(f,l,z)=>[R.x+co*f-si*l,R.y+si*f+co*l,z];
+ block(L(0,0,.4),R.yaw,1.3,.8,.28,[.98,.72,.08]);block(L(-.3,0,.68),R.yaw,.5,.62,.3,[.2,.45,.8]);
+ for(const f of[-.45,.45])for(const l of[-.5,.5]){seg(L(f,l-.08,.24),L(f,l+.08,.24),.24,[.09,.09,.09]);seg(L(f,l-.09,.24),L(f,l+.09,.24),.09,[.7,.7,.7])}
+ seg(L(.5,0,.5),L(.5,0,1.15),.035,[.3,.3,.3]);block(L(.5,0,1.2),R.yaw,.14,.26,.12,[.1,.1,.1]);
+ const arm=(R.arm||[]).filter(pt);
+ for(let i=1;i<arm.length;i++)seg(arm[i-1],arm[i],Math.max(.035,.065-.008*i),[.85,.87,.9]);
+ arm.forEach((p,i)=>ball(p,i===arm.length-1?.06:.085,i===arm.length-1?[.1,.6,.9]:[.98,.45,.1]));
+ if(R.pumping===true&&arm.length){const t=arm[arm.length-1];for(let i=0;i<9;i++){const f=(clock*2+i/9)%1;ball([t[0],t[1],t[2]*(1-f)+.02],.035,[.25,.75,1],1)}}}
+const COL={DOSED:[.15,.5,1],COMPLETED:[.15,.5,1],MANUAL_REVIEW:[1,.55,0],IN_PROGRESS:[1,.9,.1],SKIPPED:[.7,.7,.7],RETRY_QUEUED:[.7,.7,.7]};
+function overlays(){
+ const P=D.person;if(xy(P)){for(const s of[-.14,.14])seg([P.x+s,P.y,0],[P.x+s,P.y,.8],.09,[.15,.2,.35]);seg([P.x,P.y,.8],[P.x,P.y,1.45],.22,[.9,.15,.1]);ball([P.x,P.y,1.66],.18,[.75,.52,.38]);ring(P.x,P.y,.05,.8,[1,.1,.1])}
+ for(const c of(D.mission?.crops||[])){const k=COL[String(c.status).toUpperCase()];if(k&&xy(c)){ball([c.x,c.y,2.6],.17,k,.6);ring(c.x,c.y,.03,.4,k)}}
+ const br=D.brain||{},t=br.track;
+ if(xy(t)){const r=num(t.radius)?t.radius:.6,g=[.2,1,.35];for(const a of[-r,r])for(const b of[-r,r])seg([t.x+a,t.y+b,.05],[t.x+a,t.y+b,2.3],.015,g,1);
+  for(const z of[.05,2.3])for(const a of[-r,r]){seg([t.x-r,t.y+a,z],[t.x+r,t.y+a,z],.015,g,1);seg([t.x+a,t.y-r,z],[t.x+a,t.y+r,z],.015,g,1)}}
+ const tb=br.trunk_base,tg=br.pour_target;
+ if(pt(tb)){ring(tb[0],tb[1],tb[2]+.07,.17,[1,.9,.1]);ball(tb,.05,[1,.9,.1],1)}
+ if(pt(tg)){ring(tg[0],tg[1],tg[2]+.06,.14,[.1,.95,1]);ball(tg,.04,[.1,.95,1],1)}}
+/* ---------- camera ---------- */
+let view="chase",yaw=0,pitch=0,zoom=1;
+function camera(){
+ const asp=cv.width/cv.height,wide=Math.max(1,1.4/asp),R=xy(D.robot)?D.robot:{x:B.x0,y:B.y0,yaw:0};let tgt,az,el,dist,eye;
+ const cx=(B.x0+B.x1)/2,cy=(B.y0+B.y1)/2,span=Math.max(B.x1-B.x0,(B.y1-B.y0)*1.8,10);
+ if(view==="onboard"){const t=D.brain?.track,h=R.yaw||0;tgt=xy(t)?[t.x,t.y,.4]:[R.x+Math.cos(h)*3,R.y+Math.sin(h)*3,.4];eye=[R.x+Math.cos(h)*.85,R.y+Math.sin(h)*.85,1.05]}
+ else{if(view==="chase"){tgt=[R.x,R.y+.9,.7];az=-2.15;el=.42;dist=7.5}else if(view==="field"){tgt=[cx,cy,0];az=-1.85;el=.62;dist=span*.85}else{tgt=[cx,cy,0];az=-1.5708;el=1.5698;dist=span}
+  az+=yaw;el=Math.max(.08,Math.min(1.5698,el+pitch));dist*=zoom*wide;eye=[tgt[0]+Math.cos(el)*Math.cos(az)*dist,tgt[1]+Math.cos(el)*Math.sin(az)*dist,tgt[2]+Math.sin(el)*dist]}
+ const f=norm(sub(tgt,eye)),s=norm(cross(f,[0,0,1])),u=cross(s,f),near=.15,far=600,k=1/Math.tan((view==="onboard"?1.2:.8)/2);
+ const V=[s[0],u[0],-f[0],0,s[1],u[1],-f[1],0,s[2],u[2],-f[2],0,-dot(s,eye),-dot(u,eye),dot(f,eye),1],P=[k/asp,0,0,0,0,k,0,0,0,0,(far+near)/(near-far),-1,0,0,2*far*near/(near-far),0],O=[];
+ for(let c=0;c<4;c++)for(let r=0;r<4;r++){let v=0;for(let i=0;i<4;i++)v+=P[i*4+r]*V[c*4+i];O[c*4+r]=v}
+ gl.uniformMatrix4fv(U.vp,false,O);gl.uniform3fv(U.eye,eye)}
+/* ---------- panel ---------- */
+for(const s of STEPS){const d=document.createElement("div");d.textContent=s[0]+s.slice(1).toLowerCase();$("steps").appendChild(d)}
+const show=(v,unit="",dp=1)=>num(v)?v.toFixed(dp)+unit:"not measured";
+function connected(){const now=performance.now();if(!D||now-lastOk>2000)return[false,"DISCONNECTED"+(err?": "+err:"")+(D?" (showing last data)":"")];
+ if(D.meta?.running===true&&now-lastChange>5000)return[false,"STALLED: simulation time is not advancing"];
+ return[true,"LIVE"+(D.meta?.running===false?" (paused)":"")]}
+function panel(){
+ const[ok,text]=connected();$("link").textContent=text;$("link").className=ok?"ok":"";
+ const m=D?.mission||{},b=D?.brain||{},x=D?.meta||{};
+ [...$("steps").children].forEach((d,i)=>d.className=STEPS[i]===String(b.state||"").toUpperCase()?"on":"");
+ if(!D){$("stats").textContent="Waiting for "+FEED;return}
+ const crops=m.crops||[],done=crops.filter(c=>["DOSED","COMPLETED"].includes(String(c.status).toUpperCase())).length,rev=crops.filter(c=>String(c.status).toUpperCase()==="MANUAL_REVIEW").length;
+ $("stats").textContent=`Crops dosed: ${done}/${num(m.total)?m.total:"unknown"}\nManual review: ${rev}\nCurrent dose: ${show(m.delivered_ml,"",0)} / ${show(m.target_ml," mL",0)}\nTotal poured: ${show(m.total_litres," L",2)}`;
+ const t=b.track,g=(b.gates||[]).map(g=>`${g.id} ${g.state}${g.detail?" · "+g.detail:""}`).join("\n");
+ $("brain").textContent=`State: ${b.state||"unknown"}\nCrop: ${t?.crop_id||"none"}\nFruit conf: ${show(t?.fruit_conf,"",2)}\nTrunk conf: ${show(t?.trunk_conf,"",2)}\nTool error: ${show(b.tool_error_cm," cm")}\nSLM: ${b.slm?b.slm.decision+(b.slm.reason?" · "+b.slm.reason:""):"not asked"}\n${g}\n\nVision: ${x.vision_model||"not reported"}\nSLM backend: ${x.slm_backend||"not reported"}\nCommit ${x.commit||"?"} · seed ${x.seed??"?"}\n${x.stage||"stage not reported"}`;
+ $("msg").textContent=[b.message,ctrlMsg].filter(Boolean).join("\n")}
+function extras(){const x=D.meta||{},allowed=x.controls||[];
+ for(const a of["add_person","remove_person","restart"])document.querySelector(`[data-a=${a}]`).hidden=!allowed.includes(a);
+ const img=$("cam");if(typeof x.camera_url==="string"&&x.camera_url.startsWith("/")&&!x.camera_url.startsWith("//")){if(img.getAttribute("src")!==x.camera_url){img.src=x.camera_url;img.style.display="block"}}else{img.removeAttribute("src");img.style.display="none"}}
+async function poll(){
+ try{const c=new AbortController(),to=setTimeout(()=>c.abort(),1500);const r=await fetch(FEED,{cache:"no-store",signal:c.signal});
+  if(!r.ok){clearTimeout(to);throw new Error("HTTP "+r.status)}const d=await r.json();clearTimeout(to);
+  if(!d||!d.world||!d.robot)throw new Error("feed lacks world or robot");
+  const key=d.world.version!==undefined?String(d.world.version):JSON.stringify(d.world);
+  if(key!==worldKey){buildWorld(d.world);worldKey=key}
+  D=d;lastOk=performance.now();err="";if(d.meta?.sim_time!==lastTime){lastTime=d.meta?.sim_time;lastChange=lastOk}extras()}
+ catch(e){err=e.message}
+ setTimeout(poll,100)}
+async function control(a){
+ ctrlMsg="Sending "+a+"...";
+ try{const r=await fetch(CTRL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:a})});ctrlMsg=r.ok?a+" accepted by server":a+" FAILED: HTTP "+r.status}
+ catch(e){ctrlMsg=a+" FAILED: "+e.message}}
+document.querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>control(b.dataset.a));
+document.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{view=b.dataset.v;yaw=pitch=0;zoom=1;document.querySelectorAll("[data-v]").forEach(x=>x.classList.toggle("on",x===b))});
+const zm=f=>zoom=Math.max(.2,Math.min(2.5,zoom*f));$("zin").onclick=()=>zm(.8);$("zout").onclick=()=>zm(1.25);
+let drag=null;cv.onpointerdown=e=>{drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};cv.onpointerup=cv.onpointercancel=()=>drag=null;
+cv.onpointermove=e=>{if(!drag)return;yaw-=(e.clientX-drag[0])*.006;pitch=Math.max(-1.4,Math.min(1.4,pitch+(e.clientY-drag[1])*.004));drag=[e.clientX,e.clientY]};
+cv.addEventListener("wheel",e=>{e.preventDefault();zm(e.deltaY>0?1.1:.9)},{passive:false});
+function render(){const r=Math.min(devicePixelRatio||1,2),w=Math.round(cv.clientWidth*r),h=Math.round(cv.clientHeight*r);if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+ gl.viewport(0,0,w,h);gl.clearColor(.74,.85,.93,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);
+ if(D&&world){camera();draw(world,M([1,0,0],[0,1,0],[0,0,1],[0,0,0]),[1,1,1]);robot();overlays()}panel()}
+let last=performance.now();
+function loop(now){if(connected()[0]&&D.meta?.running!==false)clock+=(now-last)/1000;last=now;render();requestAnimationFrame(loop)}
+poll();requestAnimationFrame(loop);
+</script></body></html>
