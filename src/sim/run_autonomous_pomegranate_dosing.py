@@ -5,7 +5,7 @@ Integrated Autonomous Pomegranate Detection & Precision Dosing Simulation
 Combines:
 1. 3D Orchard physics simulation (4WD Rover traversing pomegranate orchard row).
 2. Real-time System 1 vision (trained YOLOv8s models/best.pt, non-blocking).
-3. Asynchronous System 2 SLM supervisor (Ollama qwen2.5:3b, background thread).
+3. Asynchronous System 2 SLM supervisor (Ollama pomegranate-slm:3b (MI300X fine-tune), background thread).
 4. Precision liquid dosing actuator (0.25 L/s solenoid valve) + SQLite audit log.
 """
 
@@ -17,7 +17,7 @@ import numpy as np
 import mujoco
 
 from src.perception.pomegranate_detector import PomegranateVisionDetector
-from src.api.llm_brain import LLMBrainSupervisor
+from src.api.llm_brain import LLMBrainSupervisor, FINETUNED_SLM_MODEL
 from src.control.async_dual_brain import AsyncDualBrainRunner
 from src.control.fertilizer_controller import FertilizerDosingController
 from src.control.kinematics import ArmKinematics
@@ -48,7 +48,7 @@ def main():
     brain = LLMBrainSupervisor(
         pump_flow_rate_ml_per_sec=cfg.pump_flow_rate_ml_per_sec,
         backend="auto",
-        ollama_model="qwen2.5:3b",
+        ollama_model=FINETUNED_SLM_MODEL,
         require_llm=cfg.require_llm,
     )
     controller = FertilizerDosingController(db_path="output/dosing_audit_log.db")

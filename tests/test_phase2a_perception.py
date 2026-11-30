@@ -41,6 +41,7 @@ def test_require_llm_forbids_rule_fallback(monkeypatch):
 
 def test_ollama_timeout_mid_run_forbids_rule_fallback(monkeypatch):
     monkeypatch.setattr(LLMBrainSupervisor, "_check_ollama", lambda self: True)
+    monkeypatch.setattr(LLMBrainSupervisor, "_ollama_has_model", lambda self: True)
     brain = LLMBrainSupervisor(backend="ollama", require_llm=True)
     import urllib.request
     monkeypatch.setattr(urllib.request, "urlopen", lambda *_a, **_kw: (_ for _ in ()).throw(TimeoutError("timed out")))

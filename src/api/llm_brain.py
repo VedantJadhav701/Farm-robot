@@ -3,8 +3,9 @@ System 2: Deliberative Cognitive Brain (SLM Supervisor)
 =======================================================
 Runs at 1-2 Hz on edge hardware (Qwen2.5-1.5B / 3B) or cloud MI300X.
 Supports three backends (auto-selected in priority order):
-  1. 'transformers' — Local HuggingFace Qwen2.5 (+ optional LoRA adapter)
-  2. 'ollama'       — Local Ollama REST API (e.g. qwen2.5:3b / qwen2.5:1.5b)
+  1. 'transformers' — Local HF copy of the MI300X fine-tune (models/system2_pomegranate_3b)
+  2. 'ollama'       — Local Ollama chat API serving the Q4_K_M GGUF of that fine-tune
+                       (FINETUNED_SLM_MODEL); base / non-fine-tuned models are refused
   3. 'rule_fallback'— Deterministic keyword + safety-gate parser (zero-dependency)
 
 Regardless of backend, deterministic hardware safety gates ALWAYS enforce:
@@ -28,6 +29,12 @@ from src.perception.pomegranate_detector import CropDetectionResult
 logger = logging.getLogger(__name__)
 
 SAFETY_MIN_CONF = 0.80
+
+# MI300X LoRA fine-tune of Qwen2.5-3B-Instruct (HF: system2_pomegranate_3b), Q4_K_M in Ollama
+FINETUNED_SLM_MODEL = "pomegranate-slm:3b"
+FINETUNED_HF_DIR = "models/system2_pomegranate_3b"
+# Longest decision_v2 training reply is ~170 tokens; leave headroom so JSON is never truncated
+SLM_MAX_NEW_TOKENS = 320
 
 
 class OperatorIntent(BaseModel):
@@ -86,7 +93,7 @@ class LLMBrainSupervisor:
         self,
         pump_flow_rate_ml_per_sec: float = 250.0,
         backend: str = "auto",
-        ollama_model: str = "qwen2.5:3b",
+        ollama_model: str = FINETUNED_SLM_MODEL,
         ollama_url: str = "http://localhost:11434/api/generate",
         hf_model_or_adapter: Optional[str] = None,
         require_llm: bool = False,
@@ -94,6 +101,7 @@ class LLMBrainSupervisor:
         self.flow_rate_ml_s = pump_flow_rate_ml_per_sec
         self.ollama_model = ollama_model
         self.ollama_url = ollama_url
+        self.ollama_chat_url = ollama_url.replace("/api/generate", "/api/chat")
         self.require_llm = require_llm
         self.hf_pipe = None
         self.backend = self._resolve_backend(backend, hf_model_or_adapter)
@@ -102,7 +110,7 @@ class LLMBrainSupervisor:
         # 1. Explicit or auto-discovered HF / LoRA model
         if requested in ("auto", "transformers"):
             candidate = hf_path or (
-                "models/slm_lora" if Path("models/slm_lora").exists() else None
+                FINETUNED_HF_DIR if Path(FINETUNED_HF_DIR).exists() else None
             )
             if candidate and Path(candidate).exists():
                 if self._init_hf(candidate):
@@ -111,6 +119,16 @@ class LLMBrainSupervisor:
         # 2. Ollama local server check
         if requested in ("auto", "ollama"):
             if self._check_ollama():
+                if self.require_llm and "pomegranate" not in self.ollama_model:
+                    raise RuntimeError(
+                        f"System 2 model '{self.ollama_model}' is not the pomegranate fine-tune; "
+                        f"only {FINETUNED_SLM_MODEL} is allowed when require_llm=True."
+                    )
+                if self.require_llm and not self._ollama_has_model():
+                    raise RuntimeError(
+                        f"Fine-tuned System 2 model '{self.ollama_model}' is not registered in Ollama "
+                        "(run scripts/slm/register_ollama.ps1)."
+                    )
                 return "ollama"
 
         # 3. Deterministic fallback — forbidden when require_llm=True (simulation/production)
@@ -153,25 +171,39 @@ class LLMBrainSupervisor:
         except Exception:
             return False
 
+    def _ollama_has_model(self) -> bool:
+        try:
+            tags_url = self.ollama_url.replace("/api/generate", "/api/tags")
+            with urllib.request.urlopen(tags_url, timeout=2.5) as resp:
+                names = {m.get("name", "") for m in json.loads(resp.read().decode("utf-8")).get("models", [])}
+            want = self.ollama_model if ":" in self.ollama_model else f"{self.ollama_model}:latest"
+            return want in names
+        except Exception:
+            return False
+
     def _query_slm(self, system_prompt: str, user_prompt: str) -> Optional[str]:
         if self.backend == "transformers" and self.hf_pipe is not None:
             messages = [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ]
-            out = self.hf_pipe(messages, max_new_tokens=160, do_sample=False)
+            out = self.hf_pipe(messages, max_new_tokens=SLM_MAX_NEW_TOKENS, do_sample=False)
             return out[0]["generated_text"][-1]["content"]
 
         if self.backend == "ollama":
+            # Chat API so the Qwen2.5 chat template matches the fine-tune's system/user roles
             payload = json.dumps({
                 "model": self.ollama_model,
-                "prompt": f"{system_prompt}\n\nInput:\n{user_prompt}\n\nJSON:",
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
                 "stream": False,
                 "format": "json",
-                "options": {"temperature": 0.0, "num_predict": 160},
+                "options": {"temperature": 0.0, "num_predict": SLM_MAX_NEW_TOKENS},
             }).encode("utf-8")
             req = urllib.request.Request(
-                self.ollama_url,
+                self.ollama_chat_url,
                 data=payload,
                 headers={"Content-Type": "application/json"},
                 method="POST",
@@ -179,7 +211,7 @@ class LLMBrainSupervisor:
             try:
                 with urllib.request.urlopen(req, timeout=15.0) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
-                    return data.get("response", "")
+                    return data.get("message", {}).get("content", "")
             except Exception as e:
                 if self.require_llm:
                     raise RuntimeError(f"Ollama query failed ({e}); rule_fallback is disabled.") from e
@@ -302,6 +334,20 @@ class LLMBrainSupervisor:
             )
             prompt = f"Intent: {intent.model_dump_json()}\nVision: {vision_json}"
             slm_parsed = self._extract_json(self._query_slm(SYSTEM_PROMPT_DECISION, prompt))
+            if not slm_parsed or not isinstance(slm_parsed.get("authorized"), bool):
+                # Fail closed: an unreadable System 2 answer is never treated as approval
+                return DosingAuthorization(
+                    authorized=False,
+                    dose_volume_ml=0.0,
+                    pulse_duration_seconds=0.0,
+                    target_coordinates_m=(0.0, 0.0, 0.0),
+                    decision_reasoning="SLM_INVALID_OUTPUT: System 2 reply missing or not valid decision JSON.",
+                    crop_verified=True,
+                    confidence_score=vision_result.confidence,
+                    slm_backend=self.backend,
+                    frame_id=frame_id,
+                    tree_id=tree_id,
+                )
             if slm_parsed:
                 if slm_parsed.get("authorized") is False:
                     return DosingAuthorization(

@@ -5,6 +5,7 @@ runs/
 *.pt
 *.onnx
 *.safetensors
+*.gguf
 *.mp4
 *.db
 *.tar.gz

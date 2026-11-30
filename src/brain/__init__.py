@@ -201,6 +201,29 @@ class PomegranateKnowledgeBase:
             f"{disease_context}"
         )
 
+    def build_decision_context_for_slm(self, crop_record) -> str:
+        """
+        Agronomy line in the exact format the fine-tuned System 2 SLM was trained on
+        (decision_v2): dosing history is expressed as doses *today*, and diseases /
+        pests are always stated, so the model never has to infer them.
+        """
+        stage = crop_record.growth_stage if hasattr(crop_record, 'growth_stage') else "unknown"
+        stage_str = stage.value if hasattr(stage, 'value') else str(stage)
+        protocol = self.get_dosing_protocol(stage_str)
+        dosed_today = bool(crop_record.was_dosed_today()) if hasattr(crop_record, 'was_dosed_today') else False
+        health = getattr(crop_record, 'health_score', 1.0)
+        diseases = ", ".join(getattr(crop_record, 'disease_flags', []) or []) or "none"
+        pests = ", ".join(getattr(crop_record, 'pest_flags', []) or []) or "none"
+        return (
+            f"Crop: pomegranate ({getattr(crop_record, 'crop_id', '?')}), "
+            f"Variety: {getattr(crop_record, 'variety', 'Bhagwa')}. Growth stage: {stage_str}. "
+            f"Previously dosed {'1 times today' if dosed_today else '0 times today'}. "
+            f"Recommended: {protocol.get('dose_ml', 80)} mL of {protocol.get('fertilizer', 'NPK 19:19:19')} "
+            f"every {protocol.get('frequency_days', 15)} days. "
+            f"Nitrogen allowed: {'Yes' if protocol.get('nitrogen_allowed', True) else 'NO'}. "
+            f"Health: {health:.0%}. Diseases: {diseases}. Pests: {pests}."
+        )
+
     # ── Variety Information ───────────────────────────────────
 
     def get_variety_info(self, variety_name: str = "Bhagwa") -> Dict[str, Any]:

@@ -78,6 +78,29 @@ class EnhancedDecisionMaker:
         self.brain = brain or LLMBrainSupervisor()
         self.knowledge = knowledge or PomegranateKnowledgeBase()
 
+    def build_slm_prompt(
+        self,
+        intent: OperatorIntent,
+        vision: CropDetectionResult,
+        crop_record: CropRecord,
+        field_context: Dict[str, Any],
+    ) -> str:
+        """User prompt for the System 2 SLM, mirroring the decision_v2 training schema exactly
+        (see src/training/build_pomegranate_slm_dataset.py)."""
+        agro_context = self.knowledge.build_decision_context_for_slm(crop_record)
+        vision_json = vision.to_system2_decision_json() if hasattr(vision, "to_system2_decision_json") else "{}"
+        field_json = {
+            "field_id": crop_record.field_id,
+            "row_id": crop_record.row_id,
+            "completed": int((field_context or {}).get("dosed", 0)),
+        }
+        return (
+            f"Intent: {intent.model_dump_json()}\n"
+            f"Vision: {vision_json}\n"
+            f"Agronomy: {agro_context}\n"
+            f"Field: {json.dumps(field_json)}"
+        )
+
     def _reject(
         self,
         reason: str,
@@ -217,19 +240,18 @@ class EnhancedDecisionMaker:
         # ── SLM ENRICHMENT (optional, can veto) ──────────────
         slm_note = ""
         if self.brain.backend != "rule_fallback" and crop_record:
-            agro_context = self.knowledge.build_context_for_slm(crop_record)
-            vision_json = vision.to_system2_json() if hasattr(vision, "to_system2_json") else "{}"
-            prompt = (
-                f"Intent: {intent.model_dump_json()}\n"
-                f"Vision: {vision_json}\n"
-                f"Agronomy: {agro_context}\n"
-                f"Field: {json.dumps(field_context)}"
-            )
+            prompt = self.build_slm_prompt(intent, vision, crop_record, field_context)
             try:
                 slm_raw = self.brain._query_slm(SYSTEM_PROMPT_V2, prompt)
             except RuntimeError as exc:
                 return self._reject(f"SLM_UNAVAILABLE: {exc}", vision, crop_record, frame_id)
             slm_parsed = self.brain._extract_json(slm_raw)
+            if not slm_parsed or not isinstance(slm_parsed.get("authorized"), bool):
+                # Fail closed: an unreadable System 2 answer is never treated as approval
+                return self._reject(
+                    "SLM_INVALID_OUTPUT: System 2 reply missing or not valid decision JSON.",
+                    vision, crop_record, frame_id,
+                )
             if slm_parsed:
                 if slm_parsed.get("authorized") is False:
                     return self._reject(

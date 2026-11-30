@@ -89,6 +89,17 @@ class CropDetectionResult(BaseModel):
         }
         return json.dumps(payload)
 
+    def to_system2_decision_json(self) -> str:
+        """Exact 6-key Vision schema the fine-tuned System 2 SLM was trained on (decision_v2)."""
+        return json.dumps({
+            "is_pomegranate": self.is_pomegranate,
+            "confidence": round(self.confidence, 3),
+            "species": self.species_name,
+            "weeds_at_base": self.weeds_present_at_base,
+            "num_fruits": sum(1 for d in self.all_detections if d.class_name == "pomegranate_fruit"),
+            "num_flowers": sum(1 for d in self.all_detections if d.class_name == "pomegranate_flower"),
+        })
+
 
 # ═══════════════════════════════════════════════════════════════
 #  CLASS NAME → ID MAPPING (must match data.yaml)

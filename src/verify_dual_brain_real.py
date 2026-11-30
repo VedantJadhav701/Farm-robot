@@ -1,7 +1,7 @@
 """
 Real-World Dual-Brain Verification & RTX 3050 Edge Benchmark
 =============================================================
-Tests the trained System 1 (YOLOv8s best.pt) + System 2 (Ollama qwen2.5:3b)
+Tests the trained System 1 (YOLOv8s best.pt) + System 2 (Ollama pomegranate-slm:3b (MI300X fine-tune))
 end-to-end on real pomegranate orchard images and negative controls.
 
 Outputs:
@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 
 from src.perception.pomegranate_detector import PomegranateVisionDetector
-from src.api.llm_brain import LLMBrainSupervisor
+from src.api.llm_brain import LLMBrainSupervisor, FINETUNED_SLM_MODEL
 from src.control.fertilizer_controller import FertilizerDosingController
 
 
@@ -35,7 +35,7 @@ def main():
     print("  REAL-WORLD DUAL-BRAIN VERIFICATION (SYSTEM 1 YOLO + SYSTEM 2 SLM)")
     print("=" * 70)
 
-    # 1. Initialize System 1 (trained YOLOv8s) & System 2 (local Ollama qwen2.5:3b)
+    # 1. Initialize System 1 (trained YOLOv8s) & System 2 (local Ollama pomegranate-slm:3b (MI300X fine-tune))
     detector = PomegranateVisionDetector(
         weights_path="models/best.pt",
         confidence_threshold=0.70,
@@ -44,7 +44,7 @@ def main():
     brain = LLMBrainSupervisor(
         pump_flow_rate_ml_per_sec=250.0,
         backend="auto",
-        ollama_model="qwen2.5:3b",
+        ollama_model=FINETUNED_SLM_MODEL,
     )
     controller = FertilizerDosingController(db_path="output/dosing_audit_log.db")
 

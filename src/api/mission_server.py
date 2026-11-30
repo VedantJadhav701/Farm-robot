@@ -4,7 +4,7 @@ FastAPI Mission Control & Voice/Text Command Server
 Production API layer for the Physical AI Dual-Brain:
   - System 1: YOLOv8s (models/best.pt)
   - 3D Lifting: Depth-Anything-V2-Small INT8 ONNX
-  - System 2: Ollama qwen2.5:3b (with 0.80 safety floor)
+  - System 2: Ollama pomegranate-slm:3b (MI300X fine-tune) (with 0.80 safety floor)
   - Kinematics: 6-DOF ArmKinematics IK solver
   - Actuation: FertilizerDosingController + SQLite audit log
 """
@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from src.perception.pomegranate_detector import PomegranateVisionDetector
 from src.perception.depth_localizer import MonocularDepthLocalizer
-from src.api.llm_brain import LLMBrainSupervisor, OperatorIntent
+from src.api.llm_brain import LLMBrainSupervisor, OperatorIntent, FINETUNED_SLM_MODEL
 from src.control.kinematics import ArmKinematics
 from src.control.fertilizer_controller import FertilizerDosingController
 from src.hardware.ros2_actuator_bridge import ROS2ActuatorBridge, SafetyTelemetry
@@ -56,7 +56,7 @@ def get_components():
         )
         _state["depth"] = MonocularDepthLocalizer()
         _state["brain"] = LLMBrainSupervisor(
-            pump_flow_rate_ml_per_sec=250.0, backend="auto", ollama_model="qwen2.5:3b"
+            pump_flow_rate_ml_per_sec=250.0, backend="auto", ollama_model=FINETUNED_SLM_MODEL
         )
         _state["kinematics"] = ArmKinematics()
         _state["controller"] = FertilizerDosingController(db_path="output/dosing_audit_log.db")
@@ -505,7 +505,7 @@ def query_pomegranate_knowledge(req: KnowledgeQueryRequest):
     elif "brain" in _state:
         brain = _state["brain"]
     else:
-        brain = LLMBrainSupervisor(backend="auto", ollama_model="qwen2.5:3b")
+        brain = LLMBrainSupervisor(backend="auto", ollama_model=FINETUNED_SLM_MODEL)
         _state["brain"] = brain
 
     slm_answer = None

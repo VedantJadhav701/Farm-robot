@@ -22,7 +22,7 @@ import mujoco
 
 from src.perception.pomegranate_detector import PomegranateVisionDetector
 from src.perception.depth_localizer import MonocularDepthLocalizer
-from src.api.llm_brain import LLMBrainSupervisor
+from src.api.llm_brain import LLMBrainSupervisor, FINETUNED_SLM_MODEL
 from src.control.async_dual_brain import AsyncDualBrainRunner
 from src.control.kinematics import ArmKinematics
 from src.control.target_tracker import TemporalTargetStabilizer
@@ -52,7 +52,7 @@ def main():
     brain = LLMBrainSupervisor(
         pump_flow_rate_ml_per_sec=cfg.pump_flow_rate_ml_per_sec,
         backend="auto",
-        ollama_model="qwen2.5:3b",
+        ollama_model=FINETUNED_SLM_MODEL,
         require_llm=cfg.require_llm,
     )
     controller = FertilizerDosingController(db_path="output/closed_loop_sim_audit.db")

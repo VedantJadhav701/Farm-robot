@@ -8,7 +8,7 @@ Implements the decoupled asynchronous loop architecture validated by:
 
 Key guarantee:
   System 1 (YOLOv8s on RTX 3050) and rover/arm actuation NEVER block waiting
-  for System 2 (Ollama qwen2.5:3b). System 2 evaluates snapshots in a background
+  for System 2 (Ollama pomegranate-slm:3b (MI300X fine-tune)). System 2 evaluates snapshots in a background
   worker thread and atomically publishes DosingAuthorization decisions.
 """
 
