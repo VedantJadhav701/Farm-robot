@@ -15,7 +15,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
 import cv2
 import numpy as np
 import mujoco
@@ -34,6 +34,7 @@ from src.control.kinematics import ArmKinematics
 from src.control.visual_servoing import EyeInHandVisualServo
 from src.control.target_tracker import TemporalTargetStabilizer
 from src.control.fertilizer_controller import FertilizerDosingController
+from src.control.row_navigation import HeadlandTurn, forward_speed, lane_follow_cmd
 from src.api.llm_brain import LLMBrainSupervisor, OperatorIntent, DosingAuthorization
 from src.hardware.ros2_actuator_bridge import ROS2ActuatorBridge, SafetyTelemetry
 from src.memory import (
@@ -91,7 +92,7 @@ class LiveOrchardSimEngine:
         self.brain = LLMBrainSupervisor(
             pump_flow_rate_ml_per_sec=self.config.pump_flow_rate_ml_per_sec,
             backend="auto",
-            ollama_model="qwen2.5:3b",
+            ollama_model=self.config.slm_model,
             require_llm=self.config.require_llm,
         )
         self.safety = ROS2ActuatorBridge()
@@ -100,7 +101,10 @@ class LiveOrchardSimEngine:
         self.data = mujoco.MjData(self.model)
         self.renderer: Optional[mujoco.Renderer] = None
 
-        self.cam_onboard = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, "rover_orchard_cam")
+        # Tree row is on the rover's left (+y) when driving +x, on its right when driving -x
+        self.cam_onboard_left = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, "rover_orchard_cam")
+        self.cam_onboard_right = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, "rover_orchard_cam_right")
+        self.cam_onboard = self.cam_onboard_left
         self.cam_follow = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, "rover_follow_cam")
         self.cam_overview = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, "field_overview_cam")
         self.site_tool_tip = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "tool_tip")
@@ -110,7 +114,17 @@ class LiveOrchardSimEngine:
         ]
         self._world_version_seq = 1
 
+        # Serpentine row geometry (matches orchard_world_gen: first tree x=1.8, row y=0.85+r*spacing)
         self._row_end_x_m = self.config.trees_per_row * self.config.tree_spacing_m + 3.0
+        last_tree_x = 1.8 + (self.config.trees_per_row - 1) * self.config.tree_spacing_m
+        self._row_start_x_m = 1.8 - (self._row_end_x_m - last_tree_x)
+        # Beds span x in [-2.0, row_end+1.0]; pivot footprint radius ~0.6 m -> 1.0 m clearance
+        self._headland_x_hi = self._row_end_x_m + 2.0
+        self._headland_x_lo = -3.0
+        self.row_idx = 0
+        self._heading = 1
+        self._turn: Optional[HeadlandTurn] = None
+        self.T_HEADLAND_MAX = 120.0
         self._active_stop_x: Optional[float] = None
         self._last_depth_m: Optional[np.ndarray] = None
         self._last_linked_trunk_xyz: Optional[Tuple[float, float, float]] = None
@@ -218,6 +232,47 @@ class LiveOrchardSimEngine:
         if len(self.logs) > 24:
             self.logs = self.logs[-24:]
 
+    # ── Serpentine multi-row navigation (rover pose only, never tree ground truth) ──
+    def _lane_y(self, r: int) -> float:
+        return r * self.config.row_spacing_m
+
+    def _row_y(self, r: int) -> float:
+        return 0.85 + r * self.config.row_spacing_m
+
+    @property
+    def row_id(self) -> str:
+        return f"R{self.row_idx + 1:02d}"
+
+    def _row_end_x(self) -> float:
+        return self._row_end_x_m if self._heading > 0 else self._row_start_x_m
+
+    def _past_row_end(self, rover_x: float) -> bool:
+        return (rover_x - self._row_end_x()) * self._heading >= 0.0
+
+    def _pose_locked(self) -> Tuple[float, float, float, float, float]:
+        """(x, y, yaw, forward speed, yaw rate) from the chassis free joint (odometry/IMU)."""
+        qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
+        yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
+        v_fwd = forward_speed(float(self.data.qvel[0]), float(self.data.qvel[1]), yaw)
+        return float(self.data.qpos[0]), float(self.data.qpos[1]), yaw, v_fwd, float(self.data.qvel[5])
+
+    def _finish_row_locked(self):
+        self.data.ctrl[0:4] = 0.0
+        self.phase_timer = 0
+        if self.row_idx >= self.config.n_rows - 1:
+            self.phase = "FIELD COMPLETE"
+            self.running = False
+            self._log(f"[NAV] {self.row_id} done — FIELD COMPLETE ({self.config.n_rows} rows).")
+            return
+        self._turn = HeadlandTurn(
+            x_turn=self._headland_x_hi if self._heading > 0 else self._headland_x_lo,
+            lane_from_y=self._lane_y(self.row_idx),
+            lane_to_y=self._lane_y(self.row_idx + 1),
+            heading=self._heading,
+        )
+        self.phase = "HEADLAND"
+        self._log(f"[NAV] {self.row_id} done — headland U-turn to R{self.row_idx + 2:02d}.")
+
     def _set_tree_status_locked(self, status: str, dose: Optional[float] = None):
         while len(self.tree_statuses) <= self.tree_idx:
             self.tree_statuses.append("pending")
@@ -278,6 +333,10 @@ class LiveOrchardSimEngine:
             self._handled_crop_ids.clear()
             self._handled_positions.clear()
             self._last_skip_reason = ""
+            self.row_idx = 0
+            self._heading = 1
+            self._turn = None
+            self.cam_onboard = self.cam_onboard_left
             self._world_version_seq += 1
             self._mission_start_mono = time.monotonic() if keep_running else None
             self._mission_elapsed_s = 0.0
@@ -522,7 +581,7 @@ class LiveOrchardSimEngine:
     def _map_phase_to_viewer_state(self) -> str:
         """Pure read-only projection of internal phase onto the 8 viewer states."""
         p = self.phase
-        if p in ("DRIVE", "RECHECK", "MANUAL_DRIVE"):
+        if p in ("DRIVE", "RECHECK", "MANUAL_DRIVE", "HEADLAND"):
             return "DRIVE"
         if p == "BRAKE":
             return "BRAKE"
@@ -765,6 +824,9 @@ class LiveOrchardSimEngine:
                 "ibvs_error_cm": self._ibvs_error_cm,
                 "ibvs_aligned": self._ibvs_aligned,
                 "current_tree": self.tree_idx + 1,
+                "row_id": self.row_id,
+                "row_heading": "+x" if self._heading > 0 else "-x",
+                "headland_stage": self._turn.stage if self._turn is not None else None,
                 "active_crop_id": self.active_crop_id,
                 "last_skip_reason": self._last_skip_reason,
                 "brain_overlays": {
@@ -803,14 +865,12 @@ class LiveOrchardSimEngine:
                 if self.phase == "DRIVE":
                     self.data.ctrl[4:10] = self.home_q
                     if self._active_stop_x is not None:
-                        dist_rem = self._active_stop_x - rover_x
-                    elif rover_x < self._row_end_x_m:
-                        dist_rem = self._row_end_x_m - rover_x
+                        dist_rem = (self._active_stop_x - rover_x) * self._heading
+                    elif not self._past_row_end(rover_x):
+                        dist_rem = (self._row_end_x() - rover_x) * self._heading
                     else:
                         dist_rem = -1.0
-                        self.data.ctrl[0:4] = 0.0
-                        self.phase = "FIELD COMPLETE"
-                        self.running = False
+                        self._finish_row_locked()
 
                     if self.phase == "DRIVE":
                         if self._active_stop_x is not None and dist_rem <= 0.0:
@@ -821,16 +881,11 @@ class LiveOrchardSimEngine:
                             self.phase_timer = 0
                             self._active_auth = None
                         else:
-                            vx = float(self.data.qvel[0])
-                            rover_y = float(self.data.qpos[1])
-                            qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
-                            yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
+                            _, rover_y, yaw, vx, _ = self._pose_locked()
                             v_target = 0.65 if (self._active_stop_x is None or dist_rem > 0.45) else 0.25
-                            throttle = float(np.clip(0.8 * (v_target - vx) + 0.18, -0.4, 0.75))
-                            yaw_des = float(np.clip(-1.4 * rover_y, -0.55, 0.55))
-                            steer = float(np.clip(4.5 * (yaw - yaw_des), -0.9, 0.9))
-                            left_cmd = float(np.clip(throttle + steer, -0.9, 0.9))
-                            right_cmd = float(np.clip(throttle - steer, -0.9, 0.9))
+                            left_cmd, right_cmd = lane_follow_cmd(
+                                rover_x, rover_y, yaw, vx, self._lane_y(self.row_idx), self._heading, v_target
+                            )
                             self.data.ctrl[0] = left_cmd
                             self.data.ctrl[2] = left_cmd
                             self.data.ctrl[1] = right_cmd
@@ -847,9 +902,38 @@ class LiveOrchardSimEngine:
                                     )
                             else:
                                 self._stall_ticks = 0
+                elif self.phase == "HEADLAND":
+                    self.data.ctrl[4:10] = self.home_q
+                    x, y, yaw, v_fwd, yaw_rate = self._pose_locked()
+                    left_cmd, right_cmd = self._turn.step(x, y, yaw, v_fwd, yaw_rate)
+                    self.data.ctrl[0] = left_cmd
+                    self.data.ctrl[2] = left_cmd
+                    self.data.ctrl[1] = right_cmd
+                    self.data.ctrl[3] = right_cmd
+                    if self._turn.done:
+                        self.data.ctrl[0:4] = 0.0
+                        self.row_idx += 1
+                        self._heading = -self._heading
+                        self.cam_onboard = self.cam_onboard_left if self._heading > 0 else self.cam_onboard_right
+                        self._evidence_tracker.reset()
+                        self._trunk_fuser.reset()
+                        self.tracker.reset_lock()
+                        self._turn = None
+                        self._stall_ticks = 0
+                        self.phase = "DRIVE"
+                        self.phase_timer = 0
+                        self._log(
+                            f"[NAV] Entered {self.row_id} heading {'+x' if self._heading > 0 else '-x'} "
+                            f"(y={y:.2f}m, yaw={np.degrees(yaw):.0f}°, {'left' if self._heading > 0 else 'right'} camera)."
+                        )
+                    elif t_sec >= self.T_HEADLAND_MAX:
+                        self.data.ctrl[0:4] = 0.0
+                        self.phase = "STALL_FAULT"
+                        self.running = False
+                        self._log(f"[STALL] Headland turn stage={self._turn.stage} timed out at x={x:.2f} y={y:.2f}.")
                 elif self.phase == "BRAKE":
                     self.data.ctrl[4:10] = self.home_q
-                    vx = float(self.data.qvel[0])
+                    vx = self._pose_locked()[3]
                     speed = float(np.hypot(self.data.qvel[0], self.data.qvel[1]))
                     brake_cmd = float(np.clip(-2.5 * vx, -0.8, 0.8)) if abs(vx) > 0.01 else 0.0
                     self.data.ctrl[0:4] = brake_cmd
@@ -872,17 +956,15 @@ class LiveOrchardSimEngine:
                         self._active_auth = None
                 elif self.phase == "RECHECK":
                     self.data.ctrl[4:10] = self.home_q
-                    vx = float(self.data.qvel[0])
-                    rover_y = float(self.data.qpos[1])
-                    qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
-                    yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
-                    throttle = float(np.clip(0.8 * (0.22 - vx) + 0.14, -0.3, 0.55))
-                    yaw_des = float(np.clip(-1.4 * rover_y, -0.55, 0.55))
-                    steer = float(np.clip(4.5 * (yaw - yaw_des), -0.9, 0.9))
-                    self.data.ctrl[0] = float(np.clip(throttle + steer, -0.9, 0.9))
-                    self.data.ctrl[2] = self.data.ctrl[0]
-                    self.data.ctrl[1] = float(np.clip(throttle - steer, -0.9, 0.9))
-                    self.data.ctrl[3] = self.data.ctrl[1]
+                    _, rover_y, yaw, vx, _ = self._pose_locked()
+                    left_cmd, right_cmd = lane_follow_cmd(
+                        rover_x, rover_y, yaw, vx, self._lane_y(self.row_idx), self._heading, 0.22,
+                        ff=0.14, throttle_lim=(-0.3, 0.55),
+                    )
+                    self.data.ctrl[0] = left_cmd
+                    self.data.ctrl[2] = left_cmd
+                    self.data.ctrl[1] = right_cmd
+                    self.data.ctrl[3] = right_cmd
                     trk = self._recheck_track
                     if trk is not None and trk.has_fruit_evidence:
                         tw_xyz = trk.trunk_xyz_m
@@ -890,7 +972,7 @@ class LiveOrchardSimEngine:
                             position_3d_m=tw_xyz,
                             detections=self._last_vision.all_detections if self._last_vision else [],
                             frame_id=self._frame_seq,
-                            row_id="R01",
+                            row_id=self.row_id,
                             confidence=max(trk.max_trunk_conf, max(trk.fruit_confs, default=0.70)),
                         )
                         self._active_stop_x = tw_xyz[0]
@@ -907,7 +989,10 @@ class LiveOrchardSimEngine:
                         self.phase = "BRAKE"
                         self.phase_timer = 0
                         self._active_auth = None
-                    elif (self._recheck_target_x is not None and rover_x >= self._recheck_target_x) or t_sec >= 2.5:
+                    elif (
+                        self._recheck_target_x is not None
+                        and (rover_x - self._recheck_target_x) * self._heading >= 0.0
+                    ) or t_sec >= 2.5:
                         if trk is not None:
                             self._uncertain_skipped_tracks.add(trk.track_id)
                             self._handled_positions.append((trk.trunk_xyz_m[0], trk.trunk_xyz_m[1]))
@@ -1013,7 +1098,7 @@ class LiveOrchardSimEngine:
                                 self.phase_timer = 0
                 elif self.phase == "EXTEND_POUR":
                     self._arm_extended = True
-                    vx_hold = float(self.data.qvel[0])
+                    vx_hold = self._pose_locked()[3]
                     self.data.ctrl[0:4] = float(np.clip(-2.5 * vx_hold, -0.5, 0.5)) if abs(vx_hold) > 0.005 else 0.0
                     qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
                     yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
@@ -1209,7 +1294,7 @@ class LiveOrchardSimEngine:
                         if self._last_linked_trunk_xyz is not None:
                             self._handled_positions.append((self._last_linked_trunk_xyz[0], self._last_linked_trunk_xyz[1]))
                         elif self._active_stop_x is not None:
-                            self._handled_positions.append((self._active_stop_x, 0.85))
+                            self._handled_positions.append((self._active_stop_x, self._row_y(self.row_idx)))
                         self._active_stop_x = None
                         self.active_crop_id = None
                         self._last_linked_trunk_xyz = None
@@ -1218,9 +1303,8 @@ class LiveOrchardSimEngine:
                         self._active_track_confirmed = False
                         self._trunk_fuser.reset()
                         self.tree_idx += 1
-                        if rover_x >= self._row_end_x_m:
-                            self.phase = "FIELD COMPLETE"
-                            self.running = False
+                        if self._past_row_end(rover_x):
+                            self._finish_row_locked()
                         else:
                             self.phase = "DRIVE"
                         self.phase_timer = 0
@@ -1286,9 +1370,16 @@ class LiveOrchardSimEngine:
                             self._trunk_fuser.add(est.xyz_m)
 
                 if self.phase == "DRIVE" and self._active_stop_x is None:
+                    # Look ahead along the driving direction, only at trunks in the current row
+                    h = self._heading
+                    row_y = self._row_y(self.row_idx)
                     cand_tracks = sorted(
-                        [t for t in self._evidence_tracker.tracks if t.trunk_xyz_m[0] >= rover_x - 0.12 and t.trunk_xyz_m[0] <= rover_x + 1.15],
-                        key=lambda t: t.trunk_xyz_m[0],
+                        [
+                            t for t in self._evidence_tracker.tracks
+                            if -0.12 <= (t.trunk_xyz_m[0] - rover_x) * h <= 1.15
+                            and abs(t.trunk_xyz_m[1] - row_y) <= 1.0
+                        ],
+                        key=lambda t: t.trunk_xyz_m[0] * h,
                     )
                     for trk in cand_tracks:
                         tw_xyz = trk.trunk_xyz_m
@@ -1314,7 +1405,7 @@ class LiveOrchardSimEngine:
                                 position_3d_m=tw_xyz,
                                 detections=self._last_vision.all_detections,
                                 frame_id=self._frame_seq,
-                                row_id="R01",
+                                row_id=self.row_id,
                                 confidence=max(trk.max_trunk_conf, max(trk.fruit_confs, default=0.70)),
                             )
                             self._active_stop_x = tw_xyz[0]
@@ -1323,9 +1414,9 @@ class LiveOrchardSimEngine:
                             self._active_track_confirmed = True
                             self._active_track_conf = round(0.5 * trk.max_trunk_conf + 0.5 * max(trk.fruit_confs, default=0.0), 3)
                             break
-                        elif rover_x >= tw_xyz[0] - 0.04 and trk.track_id not in self._uncertain_skipped_tracks:
+                        elif (rover_x - tw_xyz[0]) * h >= -0.04 and trk.track_id not in self._uncertain_skipped_tracks:
                             self._recheck_track = trk
-                            self._recheck_target_x = tw_xyz[0] + 0.28
+                            self._recheck_target_x = tw_xyz[0] + 0.28 * h
                             self.phase = "RECHECK"
                             self.phase_timer = 0
                             self._log(f"[RECHECK] track={trk.track_id} x={tw_xyz[0]:.2f}m: trunk without fruit yet, taking extra viewpoint.")
