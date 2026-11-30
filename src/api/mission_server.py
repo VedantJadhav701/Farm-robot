@@ -45,28 +45,37 @@ app = FastAPI(
 _state = {}
 
 
+_components_lock = threading.Lock()
+
+
 def get_components():
-    if "detector" not in _state:
-        weights = (
-            "models/phase3/best_phase3.pt"
-            if Path("models/phase3/best_phase3.pt").exists()
-            else "models/best.pt"
-        )
-        _state["detector"] = PomegranateVisionDetector(
-            weights_path=weights, confidence_threshold=0.70, nms_conf=0.22
-        )
-        _state["depth"] = MonocularDepthLocalizer()
-        _state["brain"] = LLMBrainSupervisor(
-            pump_flow_rate_ml_per_sec=250.0, backend="auto", ollama_model=FINETUNED_SLM_MODEL
-        )
-        _state["kinematics"] = ArmKinematics()
-        _state["controller"] = FertilizerDosingController(db_path="output/dosing_audit_log.db")
-        _state["hw_bridge"] = ROS2ActuatorBridge()
-        _state["active_intent"] = OperatorIntent(
-            command_text="Default: Apply 80 mL bio-fertilizer to pomegranate base.",
-            dose_volume_ml=80.0,
-            min_confidence=0.80,
-        )
+    # Build everything, then publish at once: a concurrent first request used to see a
+    # half-initialised _state ("detector" set, "brain" missing) and raise KeyError.
+    with _components_lock:
+        if "hw_bridge" not in _state:
+            weights = (
+                "models/phase3/best_phase3.pt"
+                if Path("models/phase3/best_phase3.pt").exists()
+                else "models/best.pt"
+            )
+            built = {
+                "detector": PomegranateVisionDetector(
+                    weights_path=weights, confidence_threshold=0.70, nms_conf=0.22
+                ),
+                "depth": MonocularDepthLocalizer(),
+                "brain": _state.get("brain") or LLMBrainSupervisor(
+                    pump_flow_rate_ml_per_sec=250.0, backend="auto", ollama_model=FINETUNED_SLM_MODEL
+                ),
+                "kinematics": ArmKinematics(),
+                "controller": FertilizerDosingController(db_path="output/dosing_audit_log.db"),
+                "active_intent": OperatorIntent(
+                    command_text="Default: Apply 80 mL bio-fertilizer to pomegranate base.",
+                    dose_volume_ml=80.0,
+                    min_confidence=0.80,
+                ),
+            }
+            built["hw_bridge"] = ROS2ActuatorBridge()
+            _state.update(built)
     return _state
 
 
