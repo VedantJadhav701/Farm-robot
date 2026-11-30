@@ -46,6 +46,16 @@ _state = {}
 
 
 _components_lock = threading.Lock()
+_depth_lock = threading.Lock()
+
+
+def get_depth() -> MonocularDepthLocalizer:
+    """Real-camera monocular depth, created only when a real image is inspected: loading
+    onnxruntime in the server process slows MuJoCo rendering for the live sim."""
+    with _depth_lock:
+        if "depth" not in _state:
+            _state["depth"] = MonocularDepthLocalizer()
+        return _state["depth"]
 
 
 def get_components():
@@ -62,7 +72,6 @@ def get_components():
                 "detector": PomegranateVisionDetector(
                     weights_path=weights, confidence_threshold=0.70, nms_conf=0.22
                 ),
-                "depth": MonocularDepthLocalizer(),
                 "brain": _state.get("brain") or LLMBrainSupervisor(
                     pump_flow_rate_ml_per_sec=250.0, backend="auto", ollama_model=FINETUNED_SLM_MODEL
                 ),
@@ -120,7 +129,7 @@ def health():
         "system1_device": str(s["detector"].device),
         "system2_backend": s["brain"].backend,
         "system2_model": s["brain"].ollama_model,
-        "depth_model": s["depth"].onnx_file,
+        "depth_model": s["depth"].onnx_file if "depth" in s else "lazy (loads on first real-image inspection)",
     }
 
 
@@ -150,8 +159,9 @@ def inspect_and_authorize(
     depth_ms = 0.0
     norm_disp = None
     if use_depth_3d and vision.is_pomegranate:
-        norm_disp, depth_ms = s["depth"].estimate_depth_map(frame)
-        vision.target_3d_offset_m = s["depth"].pixel_to_3d(vision.trunk_base_pixel, norm_disp)
+        depth = get_depth()
+        norm_disp, depth_ms = depth.estimate_depth_map(frame)
+        vision.target_3d_offset_m = depth.pixel_to_3d(vision.trunk_base_pixel, norm_disp)
 
     decision = s["brain"].evaluate_dosing_decision(s["active_intent"], vision)
 
@@ -162,7 +172,7 @@ def inspect_and_authorize(
         # 12.5 cm rover-side pour ring + low-branch obstacle check
         pour_3d = s["kinematics"].compute_precision_pour_target(decision.target_coordinates_m, ring_offset_m=0.125)
         obs_info = (
-            s["kinematics"].analyze_low_branch_obstacles(vision.all_detections, norm_disp, s["depth"])
+            s["kinematics"].analyze_low_branch_obstacles(vision.all_detections, norm_disp, depth)
             if norm_disp is not None
             else {"min_branch_height_m": 0.60, "canopy_front_y_m": 1.20, "low_branch_risk": False}
         )
@@ -226,7 +236,7 @@ def inspect_and_authorize(
         _, buf = cv2.imencode(".jpg", ann)
         resp["annotated_rgb_b64"] = base64.b64encode(buf).decode("ascii")
         if norm_disp is not None:
-            dcol = s["depth"].colorize_depth(norm_disp)
+            dcol = depth.colorize_depth(norm_disp)
             cv2.drawMarker(dcol, vision.trunk_base_pixel, (0, 255, 0), cv2.MARKER_CROSS, 24, 3)
             _, dbuf = cv2.imencode(".jpg", dcol)
             resp["depth_heatmap_b64"] = base64.b64encode(dbuf).decode("ascii")

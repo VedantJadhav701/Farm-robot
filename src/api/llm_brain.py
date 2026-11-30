@@ -163,24 +163,26 @@ class LLMBrainSupervisor:
             logger.warning(f"[System 2] HF SLM load failed ({e}), falling back.")
             return False
 
+    def _ollama_tags(self) -> Optional[set]:
+        """Registered model names, or None if Ollama is unreachable. /api/tags takes 1-2.5 s on a
+        loaded laptop with many models, so use a generous timeout and retry before failing closed."""
+        tags_url = self.ollama_url.replace("/api/generate", "/api/tags")
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(tags_url, timeout=10.0) as resp:
+                    return {m.get("name", "") for m in json.loads(resp.read().decode("utf-8")).get("models", [])}
+            except Exception:
+                if attempt < 2:
+                    time.sleep(1.0)
+        return None
+
     def _check_ollama(self) -> bool:
-        try:
-            tags_url = self.ollama_url.replace("/api/generate", "/api/tags")
-            req = urllib.request.Request(tags_url, method="GET")
-            with urllib.request.urlopen(req, timeout=2.5) as resp:
-                return resp.status == 200
-        except Exception:
-            return False
+        return self._ollama_tags() is not None
 
     def _ollama_has_model(self) -> bool:
-        try:
-            tags_url = self.ollama_url.replace("/api/generate", "/api/tags")
-            with urllib.request.urlopen(tags_url, timeout=2.5) as resp:
-                names = {m.get("name", "") for m in json.loads(resp.read().decode("utf-8")).get("models", [])}
-            want = self.ollama_model if ":" in self.ollama_model else f"{self.ollama_model}:latest"
-            return want in names
-        except Exception:
-            return False
+        names = self._ollama_tags()
+        want = self.ollama_model if ":" in self.ollama_model else f"{self.ollama_model}:latest"
+        return names is not None and want in names
 
     def query_text(self, system_prompt: str, user_prompt: str) -> Optional[str]:
         """Free-text answer (farmer Q&A with retrieved passages; prompts are ~1.3k tokens)."""

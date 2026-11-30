@@ -13,8 +13,6 @@ import logging
 from typing import Tuple
 import cv2
 import numpy as np
-import onnxruntime as ort
-from huggingface_hub import hf_hub_download
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +29,11 @@ class MonocularDepthLocalizer:
         self.onnx_file = onnx_file
         self.camera_hfov_deg = camera_hfov_deg
         self.input_size = input_size
+
+        # Imported here, not at module load: merely importing onnxruntime on Windows slowed MuJoCo
+        # rendering ~50x in the same process (22 ms -> 1141 ms per RGB frame), stalling the live sim.
+        import onnxruntime as ort
+        from huggingface_hub import hf_hub_download
 
         model_path = hf_hub_download(repo_id=self.repo_id, filename=self.onnx_file)
         self.session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
