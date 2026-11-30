@@ -76,7 +76,7 @@ SYSTEM_PROMPT_INTENT = (
     "You are the System 2 Cognitive Brain of an autonomous pomegranate orchard robot. "
     "Parse the farmer's command into strict JSON with keys: "
     '{"target_crop": str, "dose_volume_ml": float (10..500), '
-    '"min_confidence": float (0.5..1.0), "action_type": str}. '
+    '"min_confidence": float (0.80..1.0), "action_type": str}. '
     "Return ONLY valid JSON."
 )
 

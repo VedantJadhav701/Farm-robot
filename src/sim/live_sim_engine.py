@@ -112,6 +112,13 @@ class LiveOrchardSimEngine:
             mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, bname)
             for bname in ("arm_base", "link_1", "link_2", "link_3", "link_4", "link_5", "link_6_flange")
         ]
+        # Arm joint DoFs for gravity compensation (standard arm controller feed-forward): position
+        # servos alone sagged 6-9 cm under link weight at the pour pose.
+        self._arm_dofs = np.array([
+            self.model.jnt_dofadr[mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, j)]
+            for j in ("joint_1_yaw", "joint_2_shoulder", "joint_3_elbow",
+                      "joint_4_forearm_roll", "joint_5_wrist_pitch", "joint_6_wrist_roll")
+        ])
         self._world_version_seq = 1
 
         # Serpentine row geometry (matches orchard_world_gen: first tree x=1.8, row y=0.85+r*spacing)
@@ -125,6 +132,10 @@ class LiveOrchardSimEngine:
         self._heading = 1
         self._turn: Optional[HeadlandTurn] = None
         self.T_HEADLAND_MAX = 120.0
+        # Nozzle height above the trunk base for the root-ring pour. At +0.04 m the tool housing
+        # ground into the raised bed on every pour (steady ~4 cm G2 error in the seed-301 run).
+        self.POUR_HEIGHT_ABOVE_BASE_M = 0.10
+        self._hold_x: Optional[float] = None
         self._active_stop_x: Optional[float] = None
         self._last_depth_m: Optional[np.ndarray] = None
         self._last_linked_trunk_xyz: Optional[Tuple[float, float, float]] = None
@@ -256,6 +267,15 @@ class LiveOrchardSimEngine:
         v_fwd = forward_speed(float(self.data.qvel[0]), float(self.data.qvel[1]), yaw)
         return float(self.data.qpos[0]), float(self.data.qpos[1]), yaw, v_fwd, float(self.data.qvel[5])
 
+    def _station_hold_cmd_locked(self, rover_x: float) -> float:
+        """Wheel command holding the braked stop position while the arm works (parking-brake
+        equivalent); previously the wheels were free once speed fell below 5 mm/s."""
+        v_fwd = self._pose_locked()[3]
+        if self._hold_x is None:
+            return float(np.clip(-2.5 * v_fwd, -0.5, 0.5))
+        err = (self._hold_x - rover_x) * self._heading
+        return float(np.clip(3.0 * err - 2.5 * v_fwd, -0.6, 0.6))
+
     def _finish_row_locked(self):
         self.data.ctrl[0:4] = 0.0
         self.phase_timer = 0
@@ -325,6 +345,7 @@ class LiveOrchardSimEngine:
             self._active_pour_target_xyz = None
             self._retract_start_q = None
             self._active_track_confirmed = False
+            self._hold_x = None
             self._trunk_fuser.reset()
             self._evidence_tracker.reset()
             self._recheck_target_x = None
@@ -951,6 +972,7 @@ class LiveOrchardSimEngine:
                                 if crec is not None:
                                     crec.trunk_base_m = fused_xyz
                                     self.memory_store.save(crec)
+                        self._hold_x = rover_x
                         self.phase = "VERIFY"
                         self.phase_timer = 0
                         self._active_auth = None
@@ -1006,7 +1028,7 @@ class LiveOrchardSimEngine:
                         self.phase = "DRIVE"
                         self.phase_timer = 0
                 elif self.phase == "VERIFY":
-                    self.data.ctrl[0:4] = 0.0
+                    self.data.ctrl[0:4] = self._station_hold_cmd_locked(rover_x)
                     tel = self._compute_rover_telemetry_locked()
                     g1 = self.safety.check_base_stability(tel)
                     self.gate_details[0] = {
@@ -1038,9 +1060,13 @@ class LiveOrchardSimEngine:
                             and any(d.class_name == "trunk_base" for d in vision_for_s2.all_detections)
                         )
                         if self._active_track_confirmed and has_trunk_base and vision_for_s2 is not None and not vision_for_s2.is_pomegranate:
+                            # Multi-frame 3D trunk+fruit track confirms the tree; keep species consistent
+                            # with is_pomegranate (a stale "Unverified Crop" label made S2 veto the
+                            # contradiction on 10/100 trees in the seed-301 run).
                             vision_for_s2 = vision_for_s2.model_copy(update={
                                 "is_pomegranate": True,
                                 "confidence": max(vision_for_s2.confidence, self._active_track_conf or 0.0),
+                                "species_name": self.detector.crop_target_label,
                             })
                         if vision_for_s2 is None or not vision_for_s2.is_pomegranate or not has_trunk_base:
                             reason = (
@@ -1098,8 +1124,7 @@ class LiveOrchardSimEngine:
                                 self.phase_timer = 0
                 elif self.phase == "EXTEND_POUR":
                     self._arm_extended = True
-                    vx_hold = self._pose_locked()[3]
-                    self.data.ctrl[0:4] = float(np.clip(-2.5 * vx_hold, -0.5, 0.5)) if abs(vx_hold) > 0.005 else 0.0
+                    self.data.ctrl[0:4] = self._station_hold_cmd_locked(rover_x)
                     qw, qx, qy, qz = [float(v) for v in self.data.qpos[3:7]]
                     yaw = float(np.arctan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz)))
                     rover_pose = (float(self.data.qpos[0]), float(self.data.qpos[1]), float(self.data.qpos[2]), yaw)
@@ -1110,7 +1135,7 @@ class LiveOrchardSimEngine:
                             ring_offset_m=0.125,
                             rover_xy=(rover_pose[0], rover_pose[1]),
                         )
-                        pt[2] = float(self._last_linked_trunk_xyz[2]) + 0.04
+                        pt[2] = float(self._last_linked_trunk_xyz[2]) + self.POUR_HEIGHT_ABOVE_BASE_M
                         self._active_pour_target_xyz = (round(float(pt[0]), 4), round(float(pt[1]), 4), round(float(pt[2]), 4))
                         if self.site_tool_tip >= 0 and t_sec >= 0.8:
                             err_vec = np.array(self._active_pour_target_xyz, dtype=np.float64) - self.data.site_xpos[self.site_tool_tip]
@@ -1280,7 +1305,7 @@ class LiveOrchardSimEngine:
                         self.phase = "RETRACT"
                         self.phase_timer = 0
                 elif self.phase == "RETRACT":
-                    self.data.ctrl[0:4] = 0.0
+                    self.data.ctrl[0:4] = self._station_hold_cmd_locked(rover_x)
                     t = min(1.0, t_sec / self.T_RETRACT)
                     start_q = self._retract_start_q if (self._arm_extended and self._retract_start_q is not None) else self.home_q
                     self.data.ctrl[4:10] = (1.0 - t) * start_q + t * self.home_q
@@ -1301,6 +1326,7 @@ class LiveOrchardSimEngine:
                         self._active_pour_target_xyz = None
                         self._retract_start_q = None
                         self._active_track_confirmed = False
+                        self._hold_x = None
                         self._trunk_fuser.reset()
                         self.tree_idx += 1
                         if self._past_row_end(rover_x):
@@ -1325,6 +1351,7 @@ class LiveOrchardSimEngine:
                     self.phase = "MANUAL_DRIVE"
 
             for _ in range(15):  # 30 ms physics step
+                self.data.qfrc_applied[self._arm_dofs] = self.data.qfrc_bias[self._arm_dofs]
                 mujoco.mj_step(self.model, self.data)
                 if not (np.all(np.isfinite(self.data.qpos)) and np.all(np.isfinite(self.data.qvel))) or float(np.max(np.abs(self.data.qvel))) > 100.0:
                     self.running = False

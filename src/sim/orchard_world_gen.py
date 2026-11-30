@@ -173,13 +173,16 @@ def generate_orchard_xml(
                 )
                 fruit_world_list.append((round(tx + fx_off, 4), round(ty + fy_off, 4), round(tz + fz_off, 4)))
 
-            # Optional low foliage occlusion near stem on ~30% of trees
+            # Optional low foliage occlusion near stem on ~30% of trees.
+            # All tree foliage is visual-only (contype/conaffinity 0): real leaves are compliant,
+            # and as rigid solids they blocked the arm at the root ring and shoved the rover
+            # (all G2 timeouts in the seed-301 100-tree run). Stems, collar, bed stay rigid.
             occ_xml = ""
             if rng.random() < 0.30:
                 occ_x = rng.uniform(-0.16, 0.16)
                 occ_y = rng.uniform(-0.22, -0.10)
                 occ_z = rng.uniform(0.24, 0.36)
-                occ_xml = f'\n      <geom type="ellipsoid" size="0.14 0.11 0.09" pos="{occ_x:.3f} {occ_y:.3f} {occ_z:.3f}" material="mat_leaf"/>'
+                occ_xml = f'\n      <geom type="ellipsoid" size="0.14 0.11 0.09" pos="{occ_x:.3f} {occ_y:.3f} {occ_z:.3f}" contype="0" conaffinity="0" material="mat_leaf"/>'
 
             trunk_geoms = [f"{tid}_collar", f"{tid}_stem1", f"{tid}_stem2", f"{tid}_stem3"]
             tree_xml = f"""    <body name="{tid}" pos="{tx:.3f} {ty:.3f} {tz:.3f}">
@@ -187,10 +190,10 @@ def generate_orchard_xml(
       <geom name="{tid}_stem1" type="capsule" fromto="0 0 0 {s1_dx:.3f} {s1_dy:.3f} {trunk_h:.3f}" size="{trunk_r:.3f}" material="mat_bark"/>
       <geom name="{tid}_stem2" type="capsule" fromto="0.02 0 0.05 {s2_dx:.3f} {s2_dy:.3f} {trunk_h + 0.08:.3f}" size="{trunk_r * 0.72:.3f}" material="mat_bark"/>
       <geom name="{tid}_stem3" type="capsule" fromto="-0.02 -0.01 0.05 {-s2_dx * 0.8:.3f} {-0.08:.3f} {trunk_h + 0.04:.3f}" size="{trunk_r * 0.65:.3f}" material="mat_bark"/>
-      <geom type="ellipsoid" size="{0.34*c_scale:.3f} {0.32*c_scale:.3f} {0.24*c_scale:.3f}" pos="0 0 {c_z:.3f}" material="mat_leaf_dark"/>
-      <geom type="ellipsoid" size="{0.28*c_scale:.3f} {0.26*c_scale:.3f} {0.20*c_scale:.3f}" pos="-0.12 -0.06 {c_z + 0.14:.3f}" material="mat_leaf"/>
-      <geom type="ellipsoid" size="{0.26*c_scale:.3f} {0.26*c_scale:.3f} {0.20*c_scale:.3f}" pos="0.14 0.06 {c_z + 0.12:.3f}" material="mat_leaf"/>
-      <geom type="ellipsoid" size="{0.24*c_scale:.3f} {0.22*c_scale:.3f} {0.18*c_scale:.3f}" pos="0.02 -0.14 {c_z - 0.04:.3f}" material="mat_leaf"/>{occ_xml}
+      <geom type="ellipsoid" size="{0.34*c_scale:.3f} {0.32*c_scale:.3f} {0.24*c_scale:.3f}" pos="0 0 {c_z:.3f}" contype="0" conaffinity="0" material="mat_leaf_dark"/>
+      <geom type="ellipsoid" size="{0.28*c_scale:.3f} {0.26*c_scale:.3f} {0.20*c_scale:.3f}" pos="-0.12 -0.06 {c_z + 0.14:.3f}" contype="0" conaffinity="0" material="mat_leaf"/>
+      <geom type="ellipsoid" size="{0.26*c_scale:.3f} {0.26*c_scale:.3f} {0.20*c_scale:.3f}" pos="0.14 0.06 {c_z + 0.12:.3f}" contype="0" conaffinity="0" material="mat_leaf"/>
+      <geom type="ellipsoid" size="{0.24*c_scale:.3f} {0.22*c_scale:.3f} {0.18*c_scale:.3f}" pos="0.02 -0.14 {c_z - 0.04:.3f}" contype="0" conaffinity="0" material="mat_leaf"/>{occ_xml}
 {chr(10).join(fruits_xml)}
     </body>"""
             bodies_xml.append(tree_xml)
