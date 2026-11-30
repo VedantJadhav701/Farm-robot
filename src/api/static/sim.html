@@ -712,6 +712,15 @@
           a.style.color = '#7cc4ff';
           a.textContent = `[${c.n}] ${c.publisher}, ${c.year ?? 'n.d.'}: ${c.title}`;
           row.appendChild(a);
+          const det = document.createElement('details');
+          const sum = document.createElement('summary');
+          sum.textContent = 'Show source text';
+          sum.className = 'muted';
+          const quote = document.createElement('div');
+          quote.textContent = c.quote;
+          quote.style.cssText = 'margin-top:4px;padding:6px;border-left:2px solid #7cc4ff;background:rgba(0,0,0,.2);color:#c9d4e3';
+          det.append(sum, quote);
+          row.appendChild(det);
           src.appendChild(row);
         }
         const meta = document.createElement('div');

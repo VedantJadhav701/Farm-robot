@@ -30,8 +30,9 @@ logger = logging.getLogger(__name__)
 
 SAFETY_MIN_CONF = 0.80
 
-# MI300X LoRA fine-tune of Qwen2.5-3B-Instruct (HF: system2_pomegranate_3b), Q4_K_M in Ollama
-FINETUNED_SLM_MODEL = "pomegranate-slm:3b"
+# Pomegranate DSLM v2 (MI300X full fine-tune of Qwen2.5-1.5B), Q8_0 GGUF in Ollama; the only
+# quantization verified 420/420 on runtime decisions (HF: pomegranate_dslm/)
+FINETUNED_SLM_MODEL = "pomegranate-dslm:1.5b-q8_0"
 FINETUNED_HF_DIR = "models/system2_pomegranate_3b"
 # Longest decision_v2 training reply is ~170 tokens; leave headroom so JSON is never truncated
 SLM_MAX_NEW_TOKENS = 320

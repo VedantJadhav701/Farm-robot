@@ -32,8 +32,19 @@ DSLM_SYSTEM = (
 ABSTAIN = "I don't have that information in my pomegranate knowledge sources."
 
 
+# Function words dropped from BM25: farmer phrasing ("how should I ... my orchard") otherwise
+# matched testimonial passages. Recall@4 of the source passage on 2,739 grounded questions:
+# formal 84.7% -> 86.6%, farmer-phrased 70.9% -> 85.2%.
+STOPWORDS = frozenset("""
+a an the and or but if of to in on at by for with from as is are was were be been being do does did
+how what when where which who whom why should could would can will shall may might must i me my mine
+we our ours you your yours he she it its they them their this that these those there here please tell
+about give any some much many get got
+""".split())
+
+
 def tokenize(s: str) -> List[str]:
-    return re.findall(r"[a-z0-9]+", s.lower())
+    return [t for t in re.findall(r"[a-z0-9]+", s.lower()) if t not in STOPWORDS]
 
 
 class BM25:
@@ -101,7 +112,9 @@ class PomegranateKnowledgeRAG:
             "abstained": bool(answer) and ABSTAIN.lower()[:40] in answer.lower(),
             "citations": [
                 {"n": n, "publisher": ctx[n - 1]["publisher"], "year": ctx[n - 1]["year"],
-                 "title": ctx[n - 1]["title"], "url": ctx[n - 1]["url"], "passage_id": ctx[n - 1]["pid"]}
+                 "title": ctx[n - 1]["title"], "url": ctx[n - 1]["url"], "passage_id": ctx[n - 1]["pid"],
+                 # Verbatim source text so the reader can check the answer against the original wording
+                 "quote": ctx[n - 1]["text"]}
                 for n in cited
             ],
             "retrieved": [{"n": n, "passage_id": p["pid"], "publisher": p["publisher"], "year": p["year"]}

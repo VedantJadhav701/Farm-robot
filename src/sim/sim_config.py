@@ -21,7 +21,7 @@ class SimConfig:
     weights_path: str = DEFAULT_SIM_WEIGHTS_PATH
     require_yolo: bool = True
     require_llm: bool = True
-    slm_model: str = "pomegranate-slm:3b"  # MI300X fine-tune (Q4_K_M GGUF); base models refused
+    slm_model: str = "pomegranate-dslm:1.5b-q8_0"  # pomegranate DSLM v2 (Q8_0 GGUF); base models refused
     confidence_threshold: float = 0.70
     nms_conf: float = 0.22
     dose_ml: float = 80.0

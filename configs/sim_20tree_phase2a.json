@@ -2,7 +2,7 @@
   "weights_path": "models/sim_yolo/best_sim_seg.pt",
   "require_yolo": true,
   "require_llm": true,
-  "slm_model": "pomegranate-slm:3b",
+  "slm_model": "pomegranate-dslm:1.5b-q8_0",
   "confidence_threshold": 0.70,
   "nms_conf": 0.22,
   "world_seed": 355,
