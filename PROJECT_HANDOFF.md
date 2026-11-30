@@ -1,238 +1,162 @@
 # Physical AI Pomegranate Orchard Robot — Project Handoff & Context
 
-> **Purpose:** Complete context, architecture, cloud GPU workflow, progress log, folder structure, GitHub info, and simulation activation commands so any new coding agent or developer session can resume immediately.
+> **Purpose:** Complete architecture, verified metrics, media/proof links (MP4 videos & screenshots), Dual-Brain details, referenced research papers, clean folder structure, and Windows launch commands so any engineer or agent can resume immediately.
 
 ---
 
-## 1. Project Context & Vision
-
-We are building a **Physical AI Agricultural Robotics System** for autonomous **pomegranate orchard bio-fertilizer dosing**.
-
-### Core Architecture (Dual-Brain + Sim-to-Real)
-- **System 1 (Fast Vision):** YOLOv8m (`models/phase3/best_phase3.pt`) detecting `pomegranate_fruit` (93.45% AP@50) and `trunk_base` (67.55% AP@50).
-- **3D Depth Lifting:** `Depth-Anything-V2-Small` INT8 ONNX (`src/perception/depth_localizer.py`) for monocular metric depth estimation.
-- **Target Tracking & Visual Servoing:**
-  - Kinematic Nearest-Trunk Velocity Tracker (`src/control/target_tracker.py`)
-  - Eye-in-Hand Image-Based Visual Servoing / IBVS (`src/control/visual_servoing.py`)
-- **System 2 (Supervisor Brain):** LLM supervisor (`src/api/llm_brain.py`, Ollama `qwen2.5:3b` / rule fallback) returning `DosingAuthorization` with a `0.80` safety confidence floor.
-- **Kinematics & Safety Actuation:**
-  - 6-DOF Arm IK solver (`src/control/kinematics.py`)
-  - 4-Gate Safety Actuator Bridge (`src/hardware/ros2_actuator_bridge.py`)
-  - SQLite dosing audit log (`src/control/fertilizer_controller.py` -> `output/dosing_audit_log.db`)
-- **Interactive 60 FPS WebGL 3D Simulator (`/sim`):**
-  - Backend: FastAPI (`src/api/mission_server.py`) + MuJoCo physics engine (`src/sim/live_sim_engine.py`, `src/sim/models/full_field_orchard.xml`)
-  - Frontend: Three.js 60 FPS WebGL cockpit (`src/api/static/sim.html`) with synthetic 8-tree orchard + toggleable **Real 3D Orchard** point cloud (`output/orchard_turkey_web.ply`), Orbit/Chase/Full-Field cameras, W/A/S/D teleop, and onboard Phase 3 YOLO PiP stream.
-
----
-
-## 2. GitHub & Model Repositories
+## 1. Repository & Environment State
 
 - **GitHub Repo:** `https://github.com/VedantJadhav701/Farm-robot.git`
-- **Branch:** `main`
-- **Latest Commit:** `521a7dc` — *Add MI300X Depth-Anything-V2-Metric-Outdoor Video-to-3D orchard reconstruction and live WebGL /sim loader*
-- **Hugging Face Repo:** `vedantjadhav701/pomegranate-dual-brain-ai`
+- **Active Branch:** `feat/dynamic-100tree-orchard-sim`
+- **Latest Code Commits:**
+  - `4461e4c` — *Organize repo root into docs/, assets/, archives/, models/pretrained/, logs/*
+  - `67ad912` — *Phase 2B: 3D-target ArmKinematics IK, dynamic IBVS, stability hold, verified pouring + Part 2 MP4*
+  - `38aeee9` — *Add /sim3d viewer and read-only GET /sim/viz per VIEWER_CONTRACT.md*
+  - `2520907` — *Match orchard_3d.html visual style in /sim WebGL twin*
+  - `effe2f1` — *Phase 2A-v3 rev: 6-cat miss breakdown, multi-frame TreeEvidenceTracker, fovy78/p18, RECHECK viewpoint, frozen 301-305 + live 355 eval*
+  - `39b78f2` — *Phase 1: fix sim correctness, safety gates, atomic memory, and 0.70 YOLO config*
 - **Local Workspace:** `C:\Users\HP\projects\physical-ai-robotics-venture`
-- **Local Python Environment:** `C:\Users\HP\miniconda3\envs\thermo_agent\python.exe`
-
-*(Note: There are local uncommitted/untracked files from training/testing such as `src/training/cloud_train_phase3.sh`, `src/training/phase3_teacher_autolabel.py`, `data/pomegranate_phase3/`, `output/*.jpg`, etc.)*
-
----
-
-## 3. Simulation Activation Commands (Local Windows)
-
-### Start the 60 FPS WebGL 3D Simulator + FastAPI Server
-Run in PowerShell from the project root (`C:\Users\HP\projects\physical-ai-robotics-venture`):
-
-```powershell
-$env:PYTHONPATH = "C:\Users\HP\projects\physical-ai-robotics-venture"
-& "C:\Users\HP\miniconda3\envs\thermo_agent\python.exe" -m uvicorn src.api.mission_server:app --host 127.0.0.1 --port 8000
-```
-
-Once running, open in browser:
-- **60 FPS WebGL 3D Cockpit:** `http://127.0.0.1:8000/sim`
-- **API Docs (Swagger):** `http://127.0.0.1:8000/docs`
-- **Mission Control UI:** `http://127.0.0.1:8000/`
-
-### Key `/sim` Endpoints
-- `GET /sim` — Three.js 60 FPS WebGL cockpit (`src/api/static/sim.html`)
-- `GET /sim/telemetry` — Live rover pose, IBVS error, YOLO latency, 4-gate safety, tree progress
-- `POST /sim/control` — Start, Pause, E-STOP, Reset, Manual Teleop, IBVS Pour, Retract Arm, Dose slider
-- `GET /sim/onboard_stream` — MJPEG stream from onboard `rover_orchard_cam` with Phase 3 YOLO overlay
-- `GET /sim/assets/{filename}` — Serves `output/orchard_turkey_web.ply` & `output/orchard_3d_meta.json`
-
-### Other Useful Local Commands
-```powershell
-# Run standalone closed-loop orchard MuJoCo sim (renders video to output/)
-$env:PYTHONPATH = "C:\Users\HP\projects\physical-ai-robotics-venture"
-& "C:\Users\HP\miniconda3\envs\thermo_agent\python.exe" src/sim/run_closed_loop_orchard_sim.py
-
-# Verify mission server endpoints
-& "C:\Users\HP\miniconda3\envs\thermo_agent\python.exe" src/test_mission_server.py
-```
+- **Python Environment:** `C:\Users\HP\miniconda3\envs\thermo_agent\python.exe` (CUDA RTX 3050 Laptop GPU + Ollama `qwen2.5:3b`)
+- **Uncommitted Pre-existing Files (kept separate):** `src/training/cloud_train_phase3.sh`, `src/training/phase3_teacher_autolabel.py`
 
 ---
 
-## 4. Cloud GPU Details & How We Use It
+## 2. Dual-Brain & Sim-to-Real Architecture
 
-- **Provider / Instance:** DigitalOcean GPU Droplet — **AMD Instinct MI300X** ($1.99/hr)
-- **Active Droplet IP:**
-  - Public IPv4: `134.199.196.12`
-  - Private IP: `10.128.0.2`
-  - *(Always remind user to destroy the droplet via DigitalOcean console when finished to avoid $1.99/hr idle charges!)*
-- **Container Environment:** ROCm Docker container named `rocm` (PyTorch 2.15 + ROCm, `transformers`, `Depth-Anything-V2-Metric-Outdoor-Large-hf` cached).
-- **Important Hardware Limitation:** MI300X is **AMD (ROCm)**, NOT NVIDIA. It **cannot** run NVIDIA Isaac Sim / Isaac Lab (which require CUDA + RTX cores). For Isaac Sim, an NVIDIA L40S / RTX 4090 cloud instance would be required.
+### System 1 — Fast Perception & 3D Estimation (`src/perception/`)
+- **Simulation Vision Model:** `YOLO11n-seg` (`models/sim_yolo/best_sim_seg.pt`, `6.0 MB`), trained cleanly on `16` seeds (`1..16`, `576` images) and validated on `3` seeds (`17..19`, `54` images), `confidence_threshold=0.70`, `nms_conf=0.22`.
+- **Real-Field Vision Model:** `models/phase4_v2/best_phase4_v2.pt` (never overwritten by sim weights) + `Depth-Anything-V2-Small` INT8 ONNX (`src/perception/depth_localizer.py`).
+- **3D Trunk Base & Multi-Frame Tracking (`src/perception/sim_depth_3d.py`):**
+  - `estimate_trunk_3d_from_mask`: back-projects trunk-mask depth pixels only, rejects edge-clipped/out-of-range/MAD outliers, estimates width dynamically, shifts by `width/2`, intersects lowest quarter with depth-fitted ground plane, reports `base_hidden`.
+  - `MultiFrameTrunkFuser`: median + MAD outlier rejection across braking frames.
+  - `TreeEvidenceTracker`: associates 3D trunk and 3D pomegranate fruit observations across approach, braking, and `RECHECK` (`+0.28 m` extra viewpoint) frames by nearest 3D track (`<= 0.70 m`) without borrowing neighbour fruits. Uncertain trunks without fruit evidence are skipped (`[SKIP_UNCERTAIN]`) and never poured.
 
-### How We Connect & Run Workloads on the MI300X
+### System 2 — Deliberative Brain & Agronomy KB (`src/api/llm_brain.py`, `src/brain/`)
+- **SLM Supervisor:** Ollama `qwen2.5:3b` (`require_llm=True`, `rule_fallback` forbidden in simulation) issuing `DosingAuthorization` with `0.80` confidence floor, frame binding, and TTL expiry.
+- **Agronomy Knowledge Base:** `PomegranateKnowledgeBase` + `EnhancedDecisionMaker` (`data/knowledge/pomegranate_kb.json`) computing growth stage and NPK dosage context.
 
-1. **SSH into Droplet & Run Inside `rocm` Container:**
-   ```powershell
-   ssh root@134.199.196.12 "docker exec rocm bash -c 'rocm-smi'"
-   ```
-2. **Upload Files / Scripts via `scp`:**
-   ```powershell
-   scp scripts/build_orchard_3d_mi300x.py root@134.199.196.12:/root/orchard3d/
-   ssh root@134.199.196.12 "docker cp /root/orchard3d/build_orchard_3d_mi300x.py rocm:/workspace/orchard3d/"
-   ```
-3. **Download Results Back to Local PC:**
-   ```powershell
-   ssh root@134.199.196.12 "docker cp rocm:/workspace/orchard3d/orchard_turkey_web.ply /root/orchard3d/"
-   scp root@134.199.196.12:/root/orchard3d/orchard_turkey_web.ply output/
-   ```
-4. **Windows PowerShell Gotcha (CRLF -> LF):**
-   When piping bash commands or scripts from Windows PowerShell to SSH, always strip `\r` on the remote side:
-   ```powershell
-   Get-Content script.sh | ssh root@134.199.196.12 "tr -d '\r' | bash -s"
-   ```
-5. **Training Scripts:** Cloud training helpers live in `src/training/` (`cloud_setup.sh`, `cloud_train_pg.sh`, `cloud_train_phase2.sh`, `cloud_train_phase3.sh`, `sync_to_cloud.ps1`).
+### Control, Kinematics & Fail-Closed Safety (`src/control/`, `src/hardware/`)
+- **6-DOF Arm IK (`src/control/kinematics.py`):** Exact analytical `ArmKinematics` (`fk_tool_tip_local`, `solve_ik_target`, `solve_ik_world`, `compute_precision_pour_target` supporting both `+Y` and `-Y` rows) matching MuJoCo `tool_tip` to `0.00 cm` static error.
+- **Visual Servoing (`src/control/visual_servoing.py`):** `EyeInHandVisualServo` requiring dynamic `base_q` from 3D IK + anti-windup 3D Cartesian gravity-sag trim in `EXTEND_POUR`.
+- **4 Fail-Closed Safety Gates (`src/hardware/ros2_actuator_bridge.py`):**
+  - `G1`: Base stopped (`<= 0.02 m/s`) & IMU level (`<= max_tilt_deg`), held with wheel braking during arm swing.
+  - `G2`: Real MuJoCo `tool_tip` Euclidean error (`<= 5.0 cm`); unmeasured = `None` (fails gate).
+  - `G3`: Measured flow from simulated pump sensor; interrupted/failed pour marks `MANUAL_REVIEW` (never auto-retried).
+  - `G4`: Arm retracted to stowed pose (`home_q`) before recording/motion.
+- **Persistent Memory (`src/memory/`):** SQLite + atomic JSON (`CropMemoryStore`, `CropRegistry`, `FieldMap`, `MissionPlanner`, `output/field_maps/F01_map.geojson`).
+
+### Simulation & Web Viewers (`src/sim/`, `src/api/`)
+- **World Generator (`src/sim/orchard_world_gen.py`):** Seeded MuJoCo orchards (`1x20` to `5x20` = 100 trees), `<map znear="0.0005" zfar="2.0"/>`, `fovy=78`, `pitch_down_deg=18.0`, dual side cameras, randomized bark/leaf/soil/lighting/distractors.
+- **`/sim` Digital Twin (`src/api/static/sim.html`):** Three.js 60 FPS twin matching `orchard_3d.html` visual style (instanced canopies, perimeter fence, yellow/blue rover, orange-jointed arm), 4 views (`Follow`, `Full field`, `Top`, `Robot camera`), 8-step list, 20/100-tree list, brain overlays, default-OFF `Debug: GT Overlay`.
+- **`/sim3d` Viewer (`src/api/static/sim3d.html` + `GET /sim/viz`):** Read-only, lock-free cached `VIEWER_CONTRACT.md` endpoint; `null` for unmeasured values; zero ground truth in `brain` block.
 
 ---
 
-## 5. What We Have Done Till Now
+## 3. Videos & Visual Proofs
 
-### Completed
-1. **Phase 1–3 Perception Models:** Trained `models/phase3/best_phase3.pt` (YOLOv8m: 93.45% AP@50 `pomegranate_fruit`, 67.55% AP@50 `trunk_base`).
-2. **Tracking & IBVS Control:** Built and verified `target_tracker.py` (300-frame Turkey orchard video) and `visual_servoing.py` (Eye-in-Hand IBVS convergence).
-3. **MuJoCo 3D Worlds:**
-   - `orchard_multi_tree_world.xml` (2-tree closed-loop)
-   - `full_field_orchard.xml` (8-tree full field, multi-stem bushy trees, `implicitfast` integrator to prevent rotary-weeder NaN instabilities).
-4. **Live Simulation Engine (`src/sim/live_sim_engine.py`):**
-   - Fixed Windows WGL thread affinity by lazy-initializing `mujoco.Renderer` inside the background render thread.
-   - Separated `_jpeg_lock` from physics `_lock` for smooth MJPEG streaming.
-   - Fixed E-STOP recovery (`phase = "DRIVE"` on resume).
-   - Fixed `DosingAuthorization` Pydantic field names (`pulse_duration_seconds`, `target_coordinates_m`, `decision_reasoning`, `crop_verified`, `confidence_score`).
-5. **60 FPS WebGL Cockpit (`src/api/static/sim.html`):**
-   - Three.js scene with rover, 6-DOF arm, spray jet, synthetic orchard, Orbit/Chase/Full-Field cameras, W/A/S/D teleop, Start/Pause/E-STOP/Reset, and `Real 3D World` toggle.
-6. **Video-to-3D Reconstruction on MI300X (`scripts/build_orchard_3d_mi300x.py`):**
-   - Processed 78 keyframes from `orchard_turkey_480p.mp4` (118s–136s) using `Depth-Anything-V2-Metric-Outdoor-Large-hf` + `SolvePnPRansac` visual odometry + 3.5 cm voxel downsampling.
-   - Produced `output/orchard_turkey_web.ply` (662,239 vertices, 9.47 MB) and `output/orchard_3d_meta.json`.
+### Recorded Run Videos (MP4)
+- **Part 2 Complete Live 20-Tree Run (Phase 2B — Detect → S2 → IK/IBVS Align → 4/4 Gates → Pour → Measured mL → Retract → Complete):**
+  [phase2b_live20_s355_complete.mp4](file:///C:/Users/HP/projects/physical-ai-robotics-venture/output/phase2b_live20_s355_complete.mp4) (`5427` frames, `seed=355`, `14` poured `80.0 mL` each, `18` unique stops, `0` doubles, `FIELD COMPLETE`)
+- **Part 1 Live 20-Tree Run (Phase 2A-v3 — Perception & Stopping Only):**
+  [phase2a_v3_live20_s355.mp4](file:///C:/Users/HP/projects/physical-ai-robotics-venture/output/phase2a_v3_live20_s355.mp4) (`5882` frames, `80.64 MB`, `15.0 fps`, `392.1s`)
+- **Reference Demo Videos:**
+  [gemini_generated_video_9aeb227e.mp4](file:///C:/Users/HP/projects/physical-ai-robotics-venture/assets/demos/gemini_generated_video_9aeb227e.mp4), [gemini_generated_video_dd5997e0.mp4](file:///C:/Users/HP/projects/physical-ai-robotics-venture/assets/demos/gemini_generated_video_dd5997e0.mp4)
 
-### Known Current Issues (Unresolved)
-1. **Real 3D Orchard looks like "square confetti":** `THREE.PointsMaterial` (`size: 0.055`) renders each PLY vertex as a flat 2D colored square sprite instead of a solid surface.
-2. **Simulation auto-completes too fast:** Rover torque (`data.ctrl[0:4] = 0.65`) drives through all 8 trees in seconds (`FIELD COMPLETE` at `x=14.87m`) before the user can watch or interact.
-3. **PiP YOLO sensor view misaligned:** Once rover passes the row (`x=14.87m`), `rover_orchard_cam` only sees flat soil/sky.
+### Verified Screenshots & Annotated Frames
+- **Phase 2B Mid-Pour Proof (`Err: 4.1cm`, `Flow: 75.0mL`, `Safety: 4/4 PASS`):**
+  [phase2b_sample_2713.jpg](file:///C:/Users/HP/projects/physical-ai-robotics-venture/output/phase2b_sample_2713.jpg)
+- **`/sim3d` vs MuJoCo Render at Same Moment (`t=2.1s, x=1.49m, state=DRIVE`):**
+  [sim3d_vs_mujoco_side_by_side.png](file:///C:/Users/HP/projects/physical-ai-robotics-venture/output/sim3d_vs_mujoco_side_by_side.png)
+- **`/sim` Cockpit 4 Camera Views (`seed=355`):**
+  [cockpit_view_follow.png](file:///C:/Users/HP/projects/physical-ai-robotics-venture/output/cockpit_view_follow.png) · [cockpit_view_field.png](file:///C:/Users/HP/projects/physical-ai-robotics-venture/output/cockpit_view_field.png) · [cockpit_view_top.png](file:///C:/Users/HP/projects/physical-ai-robotics-venture/output/cockpit_view_top.png) · [cockpit_view_robot.png](file:///C:/Users/HP/projects/physical-ai-robotics-venture/output/cockpit_view_robot.png)
+- **100-Tree Frozen Evaluation & Harness Contact Sheet:**
+  [s301_R01_fwd.jpg](file:///C:/Users/HP/projects/physical-ai-robotics-venture/output/phase2a_v3_frozen_frames/s301_R01_fwd.jpg) · [s301_R02_rev.jpg](file:///C:/Users/HP/projects/physical-ai-robotics-venture/output/phase2a_v3_frozen_frames/s301_R02_rev.jpg) · [phase2a_v3_contact_sheet_s101.jpg](file:///C:/Users/HP/projects/physical-ai-robotics-venture/output/phase2a_v3_contact_sheet_s101.jpg)
 
 ---
 
-## 6. Next Steps (Priority Order)
+## 4. Verified Metrics & Benchmarks
 
-### P0 — Fix 3D Orchard Visual Quality (Replace Confetti Squares)
-- **Option A (Best):** Install `open3d` inside the MI300X `rocm` container (or locally), run Poisson Surface Reconstruction / Ball Pivoting on `orchard_turkey_web.ply`, bake vertex colors onto a solid `.glb`/`.gltf` mesh, and load it in `sim.html` via `GLTFLoader`.
-- **Option B (Fast WebGL fallback):** Replace `THREE.PointsMaterial` with a custom `THREE.ShaderMaterial` using `gl_PointCoord` circular soft-splats + depth attenuation, or export `.splat` for a Gaussian Splat viewer (`@mkkellogg/gaussian-splats-3d`).
+| Benchmark / Suite | Scope | Key Result |
+|---|---|---|
+| `best_sim_seg.pt` Validation | `54` val imgs (seeds `17..19`, 40 ep) | Box `mAP50=0.995` (`mAP50-95=0.967`), Mask `mAP50=0.994` (`mAP50-95=0.888`) |
+| Frozen 500-Tree Eval (Clean Depth) | Seeds `301..305` (`5x20` each) | `trunk_found=500/500`, `linked=413/500 (82.6%)`, 3D p95 **`2.78 cm`**, `0` wrong/distractor |
+| Frozen 500-Tree Eval (Noisy+Holes) | Seeds `301..305` (same views) | `trunk_found=500/500`, `linked=413/500 (82.6%)`, 3D p95 **`2.56 cm`**, `0` wrong/distractor |
+| Phase 2B Live 20-Tree MP4 Run | `seed=355` (`1x20`, real Ollama) | `FIELD COMPLETE`, `18` unique stops, `0` doubles, **`14` poured (`80.0 mL`)**, `6` skipped |
+| `ArmKinematics` vs MuJoCo `tool_tip` | `+Y` & `-Y` targets | **`0.00 cm`** static IK error on both sides of rover |
+| Viewer Open vs Closed (`seed=42`) | `1x3` trees (`sim3d_open_vs_closed.json`) | Identical `sim_time=22.5s`, `stops=2`, `x=4.9666m`; wall `214.45s` closed vs `332.34s` open |
+| Automated Pytest Suite | Phase 1, 2B, `/sim`, `/sim3d` | **15 passed in 270.70s** (`test_phase2b_arm_and_pour`, `test_phase1_sim_correctness`, `test_sim3d_viewer_contract`, `test_sim_cockpit_viewer`) |
 
-### P1 — Fix Simulation Auto-Completing Too Fast
-In `src/sim/live_sim_engine.py`:
-- Start simulation in **PAUSED** state (`self.running = False` on `__init__`) so the user clicks `▶ Start / Resume` when ready.
-- Lower rover drive control from `0.65` to ~`0.22–0.28` so traversing the 8-tree row takes ~45–60 seconds.
-- Increase `VERIFY` / `POUR` dwell time per tree (e.g., from 14 frames to ~30–40 frames) so the IBVS arm alignment and liquid pour are clearly visible.
-
-### P2 — Fix Onboard YOLO PiP Camera
-In `src/sim/models/full_field_orchard.xml`:
-- Adjust `rover_orchard_cam` orientation/FOV so it aims toward the active tree row/canopy rather than empty ground at row end, and consider resetting/looping or parking at tree 8 facing a tree.
-
-### P3 — Optional: Phase 4 32B VLM Teacher Training
-- Run on the active MI300X droplet (~45–55 min, ~$1.50–$1.85) if desired.
-
-### P4 — Destroy Cloud GPU Droplet
-- Once MI300X mesh conversion / training is done, destroy `134.199.196.12` on DigitalOcean immediately.
+*(Honest note: on 100-tree seeds `301..305`, `87/500` trees are missed due to canopy-embedded fruits (`40` `fruit_occluded`, `47` `fruit_low_confidence`); trunk-alone pouring remains strictly forbidden.)*
 
 ---
 
-## 7. Folder Structure
+## 5. Referenced Papers & Research (`docs/Physical_AI_Agricultural_Robotics_Strategy_and_Research.md`)
+
+1. **RoboBRIDGE** (*arXiv:2607.27881*) — Modular *Monitor / Perceptor / Planner / Controller / Robot Interface* decoupling high-level foundation models from robot-specific controllers.
+2. **Learning Modular Neural Network Policies** (*Gupta et al. / arXiv:1609.09068*) — Partitioning policies into task-specific vs. robot-specific modules for cross-embodiment transfer.
+3. **AtomicVLA & MoIRA** (*arXiv:2603.07648*) — Skill-Guided Mixture-of-Experts (SG-MoE) and atomic skill libraries.
+4. **Robot Learning with VLA for Agricultural Manipulation** (*arXiv:2610.26717*) — MuJoCo sim-to-real agricultural manipulation policies (Octo, $\pi_{0.5}$).
+5. **Force-Aware Manipulation in Agriculture** (*arXiv:2503.10959*) — Admittance/impedance control for deformable soil, foliage, and branches.
+
+---
+
+## 6. Clean Folder Structure
 
 ```text
 physical-ai-robotics-venture/
+├── .gitignore
 ├── PROJECT_HANDOFF.md              # This handoff document
 ├── README.md
-├── session.md                      # Current conversation ID command
-├── .gitignore
-├── scripts/
-│   └── build_orchard_3d_mi300x.py  # MI300X Depth-Anything-V2 Video-to-3D -> PLY
+├── mlflow.db
+├── configs/
+│   └── sim_20tree_phase2a.json     # 20-tree seed=355 + best_sim_seg.pt config
 ├── src/
-│   ├── test_mission_server.py
-│   ├── test_pomegranate_dosing.py
-│   ├── verify_dual_brain_real.py
-│   ├── verify_onnx_and_depth.py
-│   ├── verify_orchard_video.py
-│   ├── api/
-│   │   ├── llm_brain.py            # System 2 Qwen2.5-3B + DosingAuthorization
-│   │   ├── mission_server.py       # FastAPI server (/sim, /sim/telemetry, /sim/control)
-│   │   └── static/
-│   │       ├── index.html          # Mission Control UI
-│   │       └── sim.html            # 60 FPS Three.js WebGL 3D Simulator Cockpit
-│   ├── control/
-│   │   ├── async_dual_brain.py
-│   │   ├── behavior_tree.py
-│   │   ├── fertilizer_controller.py
-│   │   ├── kinematics.py           # 6-DOF Arm IK solver
-│   │   ├── target_tracker.py       # Kinematic Nearest-Trunk Velocity Tracker
-│   │   └── visual_servoing.py      # Eye-in-Hand IBVS controller
-│   ├── hardware/
-│   │   ├── gpio_can_driver.py
-│   │   ├── jetson_deploy.sh
-│   │   └── ros2_actuator_bridge.py # 4-Gate Safety Actuator Bridge
-│   ├── perception/
-│   │   ├── depth_localizer.py      # Depth-Anything-V2-Small ONNX
-│   │   ├── pomegranate_detector.py # YOLOv8 detector wrapper
-│   │   └── weed_detector.py
-│   ├── sim/
-│   │   ├── live_sim_engine.py      # Background MuJoCo + YOLO + IBVS engine
-│   │   ├── run_autonomous_pomegranate_dosing.py
-│   │   ├── run_closed_loop_orchard_sim.py
-│   │   ├── run_simulation.py
-│   │   └── models/
-│   │       ├── full_field_orchard.xml          # 8-tree MuJoCo world (implicitfast)
-│   │       ├── orchard_mobile_manipulator.xml
-│   │       └── orchard_multi_tree_world.xml    # 2-tree MuJoCo world
-│   └── training/
-│       ├── README_TRAINING.md
-│       ├── cloud_run_all.sh
-│       ├── cloud_setup.sh
-│       ├── cloud_train_pg.sh
-│       ├── cloud_train_phase2.sh
-│       ├── cloud_train_phase3.sh
-│       ├── download_dataset.py
-│       ├── evaluate_and_export.py
-│       ├── phase3_teacher_autolabel.py
-│       ├── prepare_phase2_trunk_weed.py
-│       ├── publish_to_hf.py
-│       ├── sync_to_cloud.ps1
-│       ├── train_slm.py
-│       ├── train_yolo.py
-│       └── verify_slm_cloud.py
+│   ├── api/                        # FastAPI mission_server.py, llm_brain.py, static/{index,sim,sim3d}.html
+│   ├── brain/                      # PomegranateKnowledgeBase, EnhancedDecisionMaker
+│   ├── control/                    # kinematics.py, visual_servoing.py, target_tracker.py, fertilizer_controller.py
+│   ├── hardware/                   # ros2_actuator_bridge.py (4-gate safety), gpio_can_driver.py
+│   ├── memory/                     # CropMemoryStore, CropRegistry, FieldMap, MissionPlanner
+│   ├── perception/                 # pomegranate_detector.py, sim_depth_3d.py, depth_localizer.py
+│   ├── sim/                        # orchard_world_gen.py, live_sim_engine.py, sim_config.py
+│   └── training/                   # Cloud GPU training & auto-label scripts
+├── scripts/sim/                    # Evaluation, miss breakdown, MP4 recorder, screenshot proofs
+├── tests/                          # Phase 1, 2A, 2B, /sim, /sim3d automated test suites
 ├── models/
-│   ├── best.pt / best.onnx         # Phase 1 YOLOv8s
-│   ├── evaluation_report.json
-│   ├── HF_README.md
-│   ├── phase2/best_phase2.pt
-│   └── phase3/best_phase3.pt       # Active Phase 3 YOLOv8m
-├── data/
-│   ├── pomegranate_dataset/
-│   ├── pomegranate_phase2/
-│   └── pomegranate_phase3/
-└── output/
-    ├── orchard_turkey_web.ply      # 662,239-vertex 3D orchard point cloud (9.47 MB)
-    ├── orchard_3d_meta.json
-    ├── dosing_audit_log.db
-    ├── BENCHMARK_COMPARISON.md
-    └── *.mp4 / *.jpg / *.json      # Verification & simulation proofs
+│   ├── pretrained/                 # yolo11n-seg.pt, yolo11s.pt
+│   ├── sim_yolo/                   # best_sim_seg.pt
+│   ├── phase2/ / phase3/ / phase4_v2/
+├── docs/                           # Architecture, strategy, execution plans, diagnosis, notes/
+├── assets/
+│   ├── demos/                      # orchard_3d HTML reference, generated demo MP4s, UI snapshots
+│   └── media/                      # Reference field & pomegranate images
+├── archives/                       # sim3d_viewer.zip, pomegranate_robot_project_sim.zip
+├── logs/                           # MUJOCO_LOG.TXT
+└── output/                         # Recorded MP4s, JSON eval reports, screenshots, field_maps/
 ```
+
+---
+
+## 7. Launch Commands (Windows PowerShell)
+
+1. **Terminal 1 — Start Ollama:**
+   ```powershell
+   ollama serve
+   ```
+2. **Terminal 2 — Start Server (Clean DB + `seed=355` 20-Tree Config):**
+   ```powershell
+   cd C:\Users\HP\projects\physical-ai-robotics-venture
+   Remove-Item output\crop_memory.db -ErrorAction SilentlyContinue
+   Remove-Item -Recurse output\crop_records -ErrorAction SilentlyContinue
+   $env:PYTHONPATH = "."
+   $env:ORCHARD_SIM_CONFIG = "configs/sim_20tree_phase2a.json"
+   C:\Users\HP\miniconda3\envs\thermo_agent\python.exe -m uvicorn src.api.mission_server:app --host 127.0.0.1 --port 8000
+   ```
+3. **Open in Browser:**
+   - **WebGL Digital Twin Cockpit:** `http://127.0.0.1:8000/sim`
+   - **Standalone 3D Contract Viewer:** `http://127.0.0.1:8000/sim3d`
+   - **Mission Control & API Docs:** `http://127.0.0.1:8000/` · `http://127.0.0.1:8000/docs`
+
+---
+
+## 8. Next Step (Phase 3)
+- Full 100-tree (`5x20`) autonomous multi-row run with live view, MP4 recording, and per-tree report.
