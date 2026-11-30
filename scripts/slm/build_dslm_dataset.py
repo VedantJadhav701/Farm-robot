@@ -17,7 +17,6 @@ Usage (repo root, local python is fine; no network):
 
 import argparse
 import json
-import math
 import random
 import re
 import sys
@@ -26,19 +25,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+# Prompt, context format and retrieval are shared with the runtime (System 2 /knowledge/query)
+from src.brain.knowledge_rag import ABSTAIN, BM25, DSLM_SYSTEM, ctx_block  # noqa: E402
+
 HELDOUT_SOURCES = {"nrcp_advisory_2023", "mdpi_plants_deficit_2025"}
 K_CONTEXT = 4
 P_GOLDEN = 0.8
 
-DSLM_SYSTEM = (
-    "You are AnarMitra, a pomegranate (Punica granatum) crop expert for farmers, agronomists and an "
-    "autonomous orchard robot. Answer ONLY from the numbered context passages. Cite the passage you used "
-    "like [2]. If the passages do not contain the answer, say: \"I don't have that information in my "
-    "pomegranate knowledge sources.\" For pesticide, antibiotic or fertilizer doses, name the source and "
-    "year and advise checking current product labels and local regulations. Only answer questions about "
-    "pomegranate."
-)
-ABSTAIN = "I don't have that information in my pomegranate knowledge sources."
 OUT_OF_SCOPE = (
     "I am a pomegranate crop assistant, so I can only help with pomegranate (anar) cultivation, "
     "protection, harvest and the orchard robot. Please ask me a pomegranate question."
@@ -53,41 +46,6 @@ OOS_QUESTIONS = [
     "What is the capital of Australia?", "Kapas (cotton) me pink bollworm kaise control kare?",
     "How do I grow strawberries in a greenhouse?", "Give me stock market tips for tomorrow.",
 ]
-
-
-def tokenize(s: str):
-    return re.findall(r"[a-z0-9]+", s.lower())
-
-
-class BM25:
-    def __init__(self, docs, k1=1.5, b=0.75):
-        self.docs = [tokenize(d) for d in docs]
-        self.k1, self.b = k1, b
-        self.avg = sum(map(len, self.docs)) / max(1, len(self.docs))
-        df = Counter(t for d in self.docs for t in set(d))
-        n = len(self.docs)
-        self.idf = {t: math.log(1 + (n - f + 0.5) / (f + 0.5)) for t, f in df.items()}
-        self.tf = [Counter(d) for d in self.docs]
-
-    def top(self, query, k, allowed=None):
-        q = tokenize(query)
-        scores = []
-        for i, (tf, d) in enumerate(zip(self.tf, self.docs)):
-            if allowed is not None and i not in allowed:
-                continue
-            s = 0.0
-            for t in q:
-                if t in tf:
-                    s += self.idf[t] * tf[t] * (self.k1 + 1) / (tf[t] + self.k1 * (1 - self.b + self.b * len(d) / self.avg))
-            scores.append((s, i))
-        scores.sort(reverse=True)
-        return [i for _, i in scores[:k]]
-
-
-def ctx_block(passages):
-    return "\n\n".join(
-        f"[{n}] ({p['publisher']}, {p['year'] or 'n.d.'}) {p['text']}" for n, p in enumerate(passages, 1)
-    )
 
 
 def rag_example(rng, qa, passages, bm25, allowed_idx, pid_index, force_golden=None):

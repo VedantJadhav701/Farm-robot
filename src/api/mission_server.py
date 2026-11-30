@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from src.perception.pomegranate_detector import PomegranateVisionDetector
 from src.perception.depth_localizer import MonocularDepthLocalizer
 from src.api.llm_brain import LLMBrainSupervisor, OperatorIntent, FINETUNED_SLM_MODEL
+from src.brain.knowledge_rag import PomegranateKnowledgeRAG
 from src.control.kinematics import ArmKinematics
 from src.control.fertilizer_controller import FertilizerDosingController
 from src.hardware.ros2_actuator_bridge import ROS2ActuatorBridge, SafetyTelemetry
@@ -470,76 +471,32 @@ def get_mission_progress():
 
 @app.post("/knowledge/query")
 def query_pomegranate_knowledge(req: KnowledgeQueryRequest):
+    """Farmer Q&A: BM25 over the sourced pomegranate corpus + the fine-tuned DSLM.
+    Answers only from retrieved passages, cites [n] with source/year, abstains otherwise.
+    Read-only: never touches the simulation control loop."""
     mem, _, _, kb = _get_memory_and_kb()
-    q_low = req.question.lower()
-    matched_sections = {}
-
-    for st_key in kb.kb.get("phenology", {}).get("growth_stages", {}):
-        if st_key.replace("_", " ") in q_low or st_key in q_low:
-            matched_sections[f"stage:{st_key}"] = kb.get_dosing_protocol(st_key)
-    for d_key in kb.kb.get("diseases", {}):
-        if d_key.replace("_", " ") in q_low or d_key in q_low:
-            matched_sections[f"disease:{d_key}"] = kb.get_disease_info(d_key)
-    for p_key in kb.kb.get("pests", {}):
-        if p_key.replace("_", " ") in q_low or p_key in q_low:
-            matched_sections[f"pest:{p_key}"] = kb.get_pest_info(p_key)
-    for nut_key in kb.kb.get("nutrient_management", {}).get("deficiency_symptoms", {}):
-        if nut_key in q_low:
-            matched_sections[f"deficiency:{nut_key}"] = kb.get_deficiency_info(nut_key)
-    if "bahar" in q_low:
-        matched_sections["bahar_system"] = kb.kb.get("phenology", {}).get("bahar_system", {})
-    if "variety" in q_low or "varieties" in q_low or "bhagwa" in q_low:
-        matched_sections["varieties"] = kb.kb.get("meta", {}).get("top_varieties_india", [])
-    if not matched_sections:
-        matched_sections["robot_decision_rules"] = kb.get_all_rules()
-
-    crop_ctx = ""
+    crop_ctx = None
     if req.crop_id:
         rec = mem.get(req.crop_id)
         if rec:
             crop_ctx = kb.build_context_for_slm(rec)
 
-    brain = None
     if "sim_engine" in _state:
         brain = _state["sim_engine"].brain
     elif "brain" in _state:
         brain = _state["brain"]
     else:
-        brain = LLMBrainSupervisor(backend="auto", ollama_model=FINETUNED_SLM_MODEL)
+        brain = LLMBrainSupervisor(backend="auto", ollama_model=FINETUNED_SLM_MODEL, require_llm=True)
         _state["brain"] = brain
+    if "knowledge_rag" not in _state:
+        _state["knowledge_rag"] = PomegranateKnowledgeRAG()
 
-    slm_answer = None
-    if brain.backend != "rule_fallback":
-        sys_p = (
-            "You are the Pomegranate Agronomy Expert Brain (Punica granatum). "
-            "Answer concisely and accurately using ONLY the provided knowledge context."
-        )
-        usr_p = f"Question: {req.question}\n"
-        if crop_ctx:
-            usr_p += f"Active Crop: {crop_ctx}\n"
-        usr_p += f"Knowledge Context: {matched_sections}"
-        slm_answer = brain._query_slm(sys_p, usr_p)
-
-    # Readable deterministic synthesis when SLM is offline/fallback
-    kb_summary = None
-    if not slm_answer:
-        parts = []
-        for k, v in matched_sections.items():
-            if isinstance(v, dict):
-                if "fertilizer" in v and "dose_ml" in v:
-                    parts.append(f"{k}: {v.get('dose_ml')} mL {v.get('fertilizer')} (every {v.get('frequency_days')}d). {v.get('notes', '')}")
-                elif "action" in v and "treatment" in v:
-                    parts.append(f"{k}: action={v.get('action')}, treatment={v.get('treatment')}")
-                else:
-                    parts.append(f"{k}: {str(v)[:200]}")
-            elif isinstance(v, list):
-                parts.append(f"{k}: {len(v)} entries")
-        kb_summary = " | ".join(parts) if parts else "Matched pomegranate KB."
-
-    return {
-        "question": req.question,
+    t0 = time.perf_counter()
+    result = _state["knowledge_rag"].ask(req.question, brain)
+    result.update({
         "slm_backend": brain.backend,
-        "slm_answer": slm_answer or kb_summary,
-        "crop_context": crop_ctx or None,
-        "matched_kb": matched_sections,
-    }
+        "slm_model": brain.ollama_model,
+        "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        "crop_context": crop_ctx,
+    })
+    return result

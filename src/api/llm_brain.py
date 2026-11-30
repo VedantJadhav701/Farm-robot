@@ -181,27 +181,38 @@ class LLMBrainSupervisor:
         except Exception:
             return False
 
-    def _query_slm(self, system_prompt: str, user_prompt: str) -> Optional[str]:
+    def query_text(self, system_prompt: str, user_prompt: str) -> Optional[str]:
+        """Free-text answer (farmer Q&A with retrieved passages; prompts are ~1.3k tokens)."""
+        return self._query_slm(system_prompt, user_prompt, json_mode=False, num_predict=400,
+                               num_ctx=4096, timeout_s=90.0)
+
+    def _query_slm(self, system_prompt: str, user_prompt: str, json_mode: bool = True,
+                   num_predict: int = SLM_MAX_NEW_TOKENS, num_ctx: Optional[int] = None,
+                   timeout_s: float = 15.0) -> Optional[str]:
         if self.backend == "transformers" and self.hf_pipe is not None:
             messages = [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ]
-            out = self.hf_pipe(messages, max_new_tokens=SLM_MAX_NEW_TOKENS, do_sample=False)
+            out = self.hf_pipe(messages, max_new_tokens=num_predict, do_sample=False)
             return out[0]["generated_text"][-1]["content"]
 
         if self.backend == "ollama":
             # Chat API so the Qwen2.5 chat template matches the fine-tune's system/user roles
-            payload = json.dumps({
+            body = {
                 "model": self.ollama_model,
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
                 "stream": False,
-                "format": "json",
-                "options": {"temperature": 0.0, "num_predict": SLM_MAX_NEW_TOKENS},
-            }).encode("utf-8")
+                "options": {"temperature": 0.0, "num_predict": num_predict},
+            }
+            if json_mode:
+                body["format"] = "json"
+            if num_ctx:
+                body["options"]["num_ctx"] = num_ctx
+            payload = json.dumps(body).encode("utf-8")
             req = urllib.request.Request(
                 self.ollama_chat_url,
                 data=payload,
@@ -209,7 +220,7 @@ class LLMBrainSupervisor:
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=15.0) as resp:
+                with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                     return data.get("message", {}).get("content", "")
             except Exception as e:

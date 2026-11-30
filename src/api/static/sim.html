@@ -215,6 +215,17 @@
       </div>
 
       <div class="panel">
+        <p class="h">Ask AnarMitra · pomegranate expert (DSLM)</p>
+        <form id="askForm" style="display:flex;gap:6px" onsubmit="event.preventDefault(); window.askAnar();">
+          <input id="askInput" type="text" maxlength="500" placeholder="e.g. How do I manage bacterial blight?"
+            style="flex:1;min-width:0;background:rgba(0,0,0,.25);color:#e6edf7;border:1px solid rgba(255,255,255,.12);border-radius:6px;padding:6px 8px;font:inherit" />
+          <button id="askBtn" class="btn go" type="submit">Ask</button>
+        </form>
+        <div id="askAnswer" class="muted" style="font-size:12px;line-height:1.45;background:rgba(0,0,0,.22);padding:8px;border-radius:6px;max-height:180px;overflow-y:auto;white-space:pre-wrap">Answers come only from sourced pomegranate documents, with citations.</div>
+        <div id="askSources" style="font-size:11px;line-height:1.4"></div>
+      </div>
+
+      <div class="panel">
         <p class="h">Controls</p>
         <div style="display:flex;gap:6px">
           <button class="btn go" type="button" style="flex:1" onclick="window.sendCtrl('start')">▶ Start</button>
@@ -675,6 +686,44 @@
       });
     };
     window.teleop = (linear, turn) => window.sendCtrl('teleop', { linear, turn });
+
+    // Farmer Q&A (read-only; never touches the control loop)
+    window.askAnar = async () => {
+      const q = document.getElementById('askInput').value.trim();
+      if (q.length < 2) return;
+      const out = document.getElementById('askAnswer');
+      const src = document.getElementById('askSources');
+      const btn = document.getElementById('askBtn');
+      btn.disabled = true;
+      out.textContent = 'Searching pomegranate sources…';
+      src.replaceChildren();
+      try {
+        const res = await fetch('/knowledge/query', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question: q }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const r = await res.json();
+        out.textContent = r.answer;
+        for (const c of r.citations || []) {
+          const row = document.createElement('div');
+          const a = document.createElement('a');
+          a.href = c.url; a.target = '_blank'; a.rel = 'noopener';
+          a.style.color = '#7cc4ff';
+          a.textContent = `[${c.n}] ${c.publisher}, ${c.year ?? 'n.d.'}: ${c.title}`;
+          row.appendChild(a);
+          src.appendChild(row);
+        }
+        const meta = document.createElement('div');
+        meta.className = 'muted';
+        meta.textContent = `${r.slm_model} · ${r.latency_ms} ms${r.abstained ? ' · not in sources' : ''}`;
+        src.appendChild(meta);
+      } catch (e) {
+        out.textContent = `Could not reach the knowledge service (${e.message}).`;
+      } finally {
+        btn.disabled = false;
+      }
+    };
 
     (async () => {
       const sc = await (await fetch('/sim/scene')).json();

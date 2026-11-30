@@ -1,0 +1,17 @@
+# Ollama Modelfile — pomegranate DSLM v2 1.5B Q8_0 (System 2: dosing decisions + grounded farmer Q&A)
+# Source: HF vedantjadhav701/pomegranate-dual-brain-ai/pomegranate_dslm/gguf/pomegranate-dslm-1.5b-Q8_0.gguf
+#   sha256 35ea3b5bd0aee99dec4a4e0241dbc8d85605012eea4d9625daa3f813167acfe8
+# Only quantization verified 420/420 on runtime decisions (see pomegranate_dslm/README.md).
+# Register with: scripts/slm/register_ollama.ps1 -Model dslm
+FROM ../../models/pomegranate_dslm/pomegranate-dslm-1.5b-Q8_0.gguf
+
+# Qwen2.5 ChatML, identical to the training chat template when a system message is present
+TEMPLATE """{{- range .Messages }}<|im_start|>{{ .Role }}
+{{ .Content }}<|im_end|>
+{{ end }}<|im_start|>assistant
+"""
+
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|endoftext|>"
+PARAMETER temperature 0
+PARAMETER num_ctx 4096

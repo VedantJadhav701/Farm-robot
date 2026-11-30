@@ -23,3 +23,5 @@ output/crop_records/*.tmp
 
 # Generated DSLM datasets (reproducible via scripts/slm/*)
 data/dslm/
+# Corpus text (rebuild with scripts/slm/build_corpus.py; some sources are not redistributable)
+data/pomegranate_corpus/passages.jsonl
