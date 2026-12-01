@@ -95,3 +95,17 @@ def test_mapper_fuses_repeated_sightings():
     for f in range(10):
         m.add_frame(f, e, [(2.0 + 0.01 * (f % 3), 0.85, 0.09, 0.9, True)], [(2.1, 0.9, 0.7)])
     assert len(m.landmarks) == 1 and len(m.landmarks[0].obs_xy) == 10 and m.landmarks[0].fruit_obs == 10
+
+
+def test_hedgerow_fruit_goes_to_nearest_tree_many_to_one():
+    """Several fruits per frame, hanging ~1.3 m out in a wide canopy, all confirm their own tree."""
+    m, e = SurveyMapper(), PoseEstimator(mode="rtk", seed=0)
+    trunks = [(2.0, 1.9, 0.09, 0.9, True), (4.6, 1.9, 0.09, 0.9, True)]       # 2.6 m apart in-row
+    fruits = [(2.0 + 1.0, 1.1, 0.8), (2.0 - 0.9, 1.0, 0.9), (2.0, 0.6, 0.7)]  # all belong to tree 0
+    for f in range(5):
+        m.add_frame(f, e, trunks, fruits)
+    near = min(m.landmarks, key=lambda lm: lm.xy[0])
+    far = max(m.landmarks, key=lambda lm: lm.xy[0])
+    assert near.fruit_obs == 15 and far.fruit_obs == 0
+    m.add_frame(5, e, [], [(9.0, 1.9, 0.8)])                                   # beyond any canopy: ignored
+    assert sum(lm.fruit_obs for lm in m.landmarks) == 15

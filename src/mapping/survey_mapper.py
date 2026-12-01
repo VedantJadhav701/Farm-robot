@@ -5,6 +5,8 @@ Input per perception frame (all in the ROBOT BODY frame, i.e. what the sensors m
   trunk observations (x, y, z, confidence, base_visible) and fruit observations (x, y, z).
 They are placed in the map frame with the ESTIMATED pose (PoseEstimator), associated to
 existing tree landmarks (nearest within a gate, one-to-one per frame) and fused.
+Fruit observations are many-to-one: each fruit counts as evidence for its nearest landmark
+within the canopy radius (hedgerow pomegranate fruit hangs up to ~1.6 m from the trunk).
 
 Drift correction (lightweight landmark SLAM): trunks re-observed on a LATER pass (seen
 before, then not seen for a while) give a pose correction — translation from the mean
@@ -51,7 +53,7 @@ def body_to_map(pose: Tuple[float, float, float], p_body: Sequence[float]) -> Tu
 
 
 class SurveyMapper:
-    def __init__(self, gate_m: float = 0.6, fruit_gate_m: float = 0.7, revisit_gap_frames: int = 150,
+    def __init__(self, gate_m: float = 0.6, fruit_gate_m: float = 1.6, revisit_gap_frames: int = 150,
                  min_obs_for_correction: int = 5, correction_gain: float = 0.25):
         self.landmarks: List[TreeLandmark] = []
         self.gate_m = gate_m
@@ -61,6 +63,15 @@ class SurveyMapper:
         self.correction_gain = correction_gain
         self.n_corrections = 0
         self._next = 0
+
+    def _nearest(self, pts: List[Tuple[float, float]], gate: float) -> List[Optional[int]]:
+        """Many-to-one: index of the nearest landmark within the gate, per point."""
+        out: List[Optional[int]] = []
+        for p in pts:
+            best = min(((math.hypot(p[0] - lm.xy[0], p[1] - lm.xy[1]), j) for j, lm in enumerate(self.landmarks)),
+                       default=None)
+            out.append(best[1] if best is not None and best[0] <= gate else None)
+        return out
 
     def _associate(self, pts: List[Tuple[float, float]], gate: float) -> List[Optional[int]]:
         """Greedy one-to-one nearest association of map-frame points to landmarks."""
@@ -120,7 +131,7 @@ class SurveyMapper:
             lm.max_conf = max(lm.max_conf, conf)
             lm.last_frame = frame
         fruit_map = [body_to_map(estimator.pose, f[:2]) for f in fruits_body if f[2] > 0.25]
-        for j in self._associate(fruit_map, self.fruit_gate_m):
+        for j in self._nearest(fruit_map, self.fruit_gate_m):
             if j is not None:
                 self.landmarks[j].fruit_obs += 1
         return len(trunks_body)
