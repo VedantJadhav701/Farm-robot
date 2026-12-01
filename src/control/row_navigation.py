@@ -14,7 +14,7 @@ Uses only rover pose (odometry/IMU); never reads tree ground truth.
 """
 
 from dataclasses import dataclass
-from typing import Tuple
+from typing import List, Tuple
 import numpy as np
 
 CRUISE_CMD_MAX = 0.9
@@ -116,10 +116,52 @@ class HeadlandTurn:
                     self.done = next_stage == "DONE"
             return 0.0, 0.0
         self._settle = 0
-        mag = min(PIVOT_CMD_MAX, PIVOT_BREAKAWAY_CMD + 0.35 * abs(err))
-        # Ease off when already rotating fast toward the target
-        if abs(yaw_rate) > 0.6 and np.sign(yaw_rate) == np.sign(err):
-            mag = PIVOT_BREAKAWAY_CMD * 0.9
-        cmd = float(np.sign(err)) * mag
-        # CCW (positive err) -> left wheels back, right wheels forward
-        return -cmd, cmd
+        return pivot_cmd(err, yaw_rate)
+
+
+def pivot_cmd(err: float, yaw_rate: float) -> Tuple[float, float]:
+    """(left, right) for an in-place skid-steer pivot toward a heading error (rad)."""
+    mag = min(PIVOT_CMD_MAX, PIVOT_BREAKAWAY_CMD + 0.35 * abs(err))
+    # Ease off when already rotating fast toward the target
+    if abs(yaw_rate) > 0.6 and np.sign(yaw_rate) == np.sign(err):
+        mag = PIVOT_BREAKAWAY_CMD * 0.9
+    cmd = float(np.sign(err)) * mag
+    # CCW (positive err) -> left wheels back, right wheels forward
+    return -cmd, cmd
+
+
+@dataclass
+class WaypointDriver:
+    """Follows an arbitrary polyline (e.g. a farmer driving the survey with the remote):
+    stop, pivot onto each segment, then line-follow it to the next waypoint."""
+    waypoints: List[Tuple[float, float]]
+    v_cruise: float = 0.5
+    i: int = 1
+    stage: str = "PIVOT"
+    done: bool = False
+    _settle: int = 0
+
+    def step(self, x: float, y: float, yaw: float, v_fwd: float, yaw_rate: float) -> Tuple[float, float]:
+        if self.done or self.i >= len(self.waypoints):
+            self.done = True
+            return 0.0, 0.0
+        (x0, y0), (x1, y1) = self.waypoints[self.i - 1], self.waypoints[self.i]
+        seg_yaw = float(np.arctan2(y1 - y0, x1 - x0))
+        if self.stage == "PIVOT":
+            if abs(v_fwd) > 0.03:
+                brake = float(np.clip(-2.5 * v_fwd, -0.8, 0.8))
+                return brake, brake
+            err = wrap_angle(seg_yaw - yaw)
+            if abs(err) < 0.04 and abs(yaw_rate) < 0.05:
+                self._settle += 1
+                if self._settle >= 5:
+                    self._settle, self.stage = 0, "DRIVE"
+                return 0.0, 0.0
+            self._settle = 0
+            return pivot_cmd(err, yaw_rate)
+        rem = (x1 - x) * np.cos(seg_yaw) + (y1 - y) * np.sin(seg_yaw)
+        if rem <= 0.05:
+            self.i += 1
+            self.stage = "PIVOT"
+            return 0.0, 0.0
+        return line_follow_cmd(x, y, yaw, v_fwd, (x0, y0), seg_yaw, self.v_cruise if rem > 0.8 else 0.2)
