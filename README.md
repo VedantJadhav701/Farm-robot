@@ -11,6 +11,8 @@ It runs fully offline and is targeted at a Raspberry Pi 5 class computer.
 
 ---
 
+**Full technical report (architecture, benchmarks, field-test plan):** [docs/Pomegranate_Robot_Technical_Report.pdf](docs/Pomegranate_Robot_Technical_Report.pdf)
+
 ## Architecture: dual brain
 
 ```
@@ -43,7 +45,7 @@ It runs fully offline and is targeted at a Raspberry Pi 5 class computer.
 
 | What | Result | Details |
 |---|---|---|
-| 100-tree field run (5×20) | 85/100 trees dosed, 0 double doses, 0 false targets, pour error 0.21 cm | `docs/results/field_runs/` |
+| 100-tree field run (5×20), DSLM as System 2 | 84/100 trees dosed, 0 double doses, 0 wrong targets, pour error 0.21 cm mean | `docs/results/field_runs/` |
 | System 2 decisions | 420/420 correct on the runtime verification set | `docs/results/slm_verification/` |
 | Sim YOLO v2, 3 unseen farms | trunk recall 7.5% → **97.4%** (precision 99.3%), fruit 94.7% | `docs/results/sim_yolo_v1_vs_v2.json` |
 | Survey, realistic farm (26 trees) | 26/26 trees found; RTK 6.0 cm mean error; 0 trellis posts mapped as trees | `docs/results/mapping/` |

@@ -1,0 +1,18 @@
+{
+  "gt_trees": 100,
+  "crop_records": 92,
+  "status": {
+    "dosed": 84,
+    "retry_queued": 8
+  },
+  "trees_dosed": 84,
+  "unique_gt_trees_dosed": 84,
+  "double_doses": 0,
+  "pour_err_cm_mean": 0.21,
+  "pour_err_cm_max": 0.52,
+  "trunk_err_cm_mean": 1.1,
+  "trunk_err_cm_max": 5.0,
+  "false_targets": 0,
+  "system2_model": "pomegranate-dslm:1.5b-q8_0",
+  "weights": "models/sim_yolo/best_sim_seg.pt"
+}
