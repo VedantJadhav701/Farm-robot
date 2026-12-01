@@ -139,7 +139,6 @@ class PomegranateVisionDetector:
     # Default weight search paths (in priority order)
     DEFAULT_WEIGHT_PATHS = [
         "models/phase4_v2/best_phase4_v2.pt",
-        "models/phase4/best_phase4.pt",
         "models/best.pt",
         "runs/pomegranate/yolov8s_640_*/weights/best.pt",
         "runs/pomegranate/yolov8n_640_*/weights/best.pt",

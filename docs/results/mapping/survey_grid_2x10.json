@@ -1,0 +1,56 @@
+{
+  "seed": 301,
+  "rows": 2,
+  "trees_per_row": 10,
+  "pattern": "serpentine",
+  "sim_time_s": 133.9,
+  "wall_s": 414.6,
+  "path_length_m": 77.4,
+  "modes": {
+    "odometry": {
+      "gt_trees": 20,
+      "mapped_trees": 20,
+      "recall_pct": 80.0,
+      "false_trees": 4,
+      "pos_err_cm_mean": 27.2,
+      "pos_err_cm_p95": 50.5,
+      "rows_found": 2,
+      "row_assignment_pct": 100.0,
+      "confirmed_with_fruit": 20,
+      "unconfirmed": 0,
+      "final_pose_drift_m": 1.73,
+      "landmark_corrections": 0,
+      "map_file": "output\\survey_2x10_s301_serpentine\\farms\\odometry\\farm1\\map_v1.json"
+    },
+    "gps": {
+      "gt_trees": 20,
+      "mapped_trees": 20,
+      "recall_pct": 90.0,
+      "false_trees": 2,
+      "pos_err_cm_mean": 36.0,
+      "pos_err_cm_p95": 65.8,
+      "rows_found": 2,
+      "row_assignment_pct": 100.0,
+      "confirmed_with_fruit": 20,
+      "unconfirmed": 0,
+      "final_pose_drift_m": 1.1,
+      "landmark_corrections": 0,
+      "map_file": "output\\survey_2x10_s301_serpentine\\farms\\gps\\farm1\\map_v1.json"
+    },
+    "rtk": {
+      "gt_trees": 20,
+      "mapped_trees": 20,
+      "recall_pct": 100.0,
+      "false_trees": 0,
+      "pos_err_cm_mean": 3.7,
+      "pos_err_cm_p95": 6.3,
+      "rows_found": 2,
+      "row_assignment_pct": 100.0,
+      "confirmed_with_fruit": 20,
+      "unconfirmed": 0,
+      "final_pose_drift_m": 0.09,
+      "landmark_corrections": 0,
+      "map_file": "output\\survey_2x10_s301_serpentine\\farms\\rtk\\farm1\\map_v1.json"
+    }
+  }
+}

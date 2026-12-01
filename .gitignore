@@ -1,27 +1,45 @@
+# ── Python / tooling ───────────────────────────────────────────
 __pycache__/
 *.py[cod]
 .venv/
+.pytest_cache/
+.claude/
+MUJOCO_LOG.TXT
+*.log
+
+# ── Runtime / generated (recreated by the scripts) ─────────────
+output/
 runs/
+mlruns/
+logs/
+archives/
+*.db
+*.mp4
+*.tar
+*.tar.gz
+*.ply
+
+# ── Model weights (hosted on HuggingFace: vedantjadhav701/pomegranate-dual-brain-ai)
 *.pt
 *.onnx
 *.safetensors
 *.gguf
-*.mp4
-*.db
-*.tar.gz
-*.tar
-*.ply
-*.log
-MUJOCO_LOG.TXT
 models/slm_lora/
 models/.cache/
+
+# ── Datasets (large or regenerable; see scripts/) ──────────────
 data/real_test_samples/
+data/pomegranate_phase3/
+data/sim_yolo_dataset*/
+data/dslm/
 data/slm_agri_instruct.jsonl
 data/slm_pomegranate_*.jsonl
-output/crop_records/*.tmp
-700_plant_automated_base_dosing_robot_execution_plan.md
-
-# Generated DSLM datasets (reproducible via scripts/slm/*)
-data/dslm/
-# Corpus text (rebuild with scripts/slm/build_corpus.py; some sources are not redistributable)
 data/pomegranate_corpus/passages.jsonl
+
+# ── Local media and private notes ──────────────────────────────
+assets/
+docs/notes/
+docs/*.docx
+docs/Orchard_Pilot_Architecture.pdf
+docs/Physical_AI_Agricultural_Robotics_Strategy_and_Research.pdf
+700_plant_automated_base_dosing_robot_execution_plan.md

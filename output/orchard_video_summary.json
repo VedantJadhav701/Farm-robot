@@ -1,9 +1,0 @@
-{
-  "input_video": "data\\real_test_samples\\orchard_turkey_480p.mp4",
-  "output_video": "output\\turkey_orchard_phase3_proof.mp4",
-  "frames_processed": 300,
-  "pomegranate_detected_frames": 257,
-  "autonomous_pour_events": 5,
-  "avg_system1_ms": 29.81,
-  "last_strategy": "STANDOFF_ANGLED_JET"
-}

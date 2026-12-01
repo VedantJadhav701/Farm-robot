@@ -64,8 +64,8 @@ def get_components():
     with _components_lock:
         if "hw_bridge" not in _state:
             weights = (
-                "models/phase3/best_phase3.pt"
-                if Path("models/phase3/best_phase3.pt").exists()
+                "models/phase4_v2/best_phase4_v2.pt"
+                if Path("models/phase4_v2/best_phase4_v2.pt").exists()
                 else "models/best.pt"
             )
             built = {

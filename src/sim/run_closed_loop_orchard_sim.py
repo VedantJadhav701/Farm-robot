@@ -4,7 +4,7 @@ Closed-Loop Multi-Tree MuJoCo Orchard Simulation (Option 1)
 Runs the full Physical AI stack inside a 3D multi-tree MuJoCo orchard world:
   - 4WD Rover traverses the orchard row past Tree 1 & Tree 2
   - Onboard MuJoCo camera (`rover_orchard_cam`) feeds directly into:
-      * System 1: Phase 3 YOLOv8m (`models/phase3/best_phase3.pt`)
+      * System 1: YOLO detector (`cfg.weights_path`, see src/sim/sim_config.py)
       * 3D Lifting: Depth-Anything-V2-Small (`MonocularDepthLocalizer`)
       * Tracker: `TemporalTargetStabilizer` (kinematic nearest-trunk locking)
       * System 2: `LLMBrainSupervisor` (async authorization)

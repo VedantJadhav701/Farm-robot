@@ -1,0 +1,462 @@
+[
+  {
+    "sim_t": 6.57,
+    "msg": "[POUR] F01-R01-C0001: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 15.81,
+    "msg": "[POUR] F01-R01-C0002: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 25.26,
+    "msg": "[POUR] F01-R01-C0003: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 34.26,
+    "msg": "[POUR] F01-R01-C0004: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 43.47,
+    "msg": "[POUR] F01-R01-C0005: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 52.71,
+    "msg": "[POUR] F01-R01-C0006: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 62.19,
+    "msg": "[POUR] F01-R01-C0007: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 71.37,
+    "msg": "[POUR] F01-R01-C0008: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 80.73,
+    "msg": "[POUR] F01-R01-C0009: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 89.46,
+    "msg": "[POUR] F01-R01-C0010: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 98.79,
+    "msg": "[POUR] F01-R01-C0011: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 108.06,
+    "msg": "[POUR] F01-R01-C0012: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 117.36,
+    "msg": "[POUR] F01-R01-C0013: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 126.33,
+    "msg": "[POUR] F01-R01-C0014: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 135.81,
+    "msg": "[POUR] F01-R01-C0015: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 145.02,
+    "msg": "[POUR] F01-R01-C0016: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 154.26,
+    "msg": "[POUR] F01-R01-C0017: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 161.61,
+    "msg": "[SKIP] F01-R01-C0018: REJECTED: Confidence 0.77 < threshold 0.80."
+  },
+  {
+    "sim_t": 168.63,
+    "msg": "[SKIP] F01-R01-C0019: No trunk_base detected by System 1 \u2014 no pour."
+  },
+  {
+    "sim_t": 178.05,
+    "msg": "[POUR] F01-R01-C0020: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 184.65,
+    "msg": "[NAV] R01 done \u2014 headland U-turn to R02."
+  },
+  {
+    "sim_t": 202.89,
+    "msg": "[NAV] Entered R02 heading -x (y=4.58m, yaw=179\u00b0, right camera)."
+  },
+  {
+    "sim_t": 215.43,
+    "msg": "[POUR] F01-R02-C0021: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 224.82,
+    "msg": "[POUR] F01-R02-C0022: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 229.59,
+    "msg": "[RECHECK] track=3 x=52.93m: trunk without fruit yet, taking extra viewpoint."
+  },
+  {
+    "sim_t": 230.28,
+    "msg": "[SKIP_UNCERTAIN] track=3 x=52.93m: trunk found without pomegranate fruit evidence after extra viewpoint; skipping."
+  },
+  {
+    "sim_t": 238.26,
+    "msg": "[POUR] F01-R02-C0023: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 247.53,
+    "msg": "[POUR] F01-R02-C0024: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 256.77,
+    "msg": "[POUR] F01-R02-C0025: 80.0 mL @ 12.5cm (err 0.5cm)."
+  },
+  {
+    "sim_t": 265.86,
+    "msg": "[POUR] F01-R02-C0026: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 275.25,
+    "msg": "[POUR] F01-R02-C0027: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 284.1,
+    "msg": "[POUR] F01-R02-C0028: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 293.61,
+    "msg": "[POUR] F01-R02-C0029: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 302.64,
+    "msg": "[POUR] F01-R02-C0030: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 307.71,
+    "msg": "[RECHECK] track=12 x=25.93m: trunk without fruit yet, taking extra viewpoint."
+  },
+  {
+    "sim_t": 308.4,
+    "msg": "[SKIP_UNCERTAIN] track=12 x=25.93m: trunk found without pomegranate fruit evidence after extra viewpoint; skipping."
+  },
+  {
+    "sim_t": 316.29,
+    "msg": "[POUR] F01-R02-C0031: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 325.47,
+    "msg": "[POUR] F01-R02-C0032: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 332.79,
+    "msg": "[SKIP] F01-R02-C0033: REJECTED: Confidence 0.76 < threshold 0.80."
+  },
+  {
+    "sim_t": 342.0,
+    "msg": "[POUR] F01-R02-C0034: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 351.36,
+    "msg": "[POUR] F01-R02-C0035: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 360.48,
+    "msg": "[POUR] F01-R02-C0036: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 369.87,
+    "msg": "[POUR] F01-R02-C0037: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 378.99,
+    "msg": "[POUR] F01-R02-C0038: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 385.8,
+    "msg": "[NAV] R02 done \u2014 headland U-turn to R03."
+  },
+  {
+    "sim_t": 401.67,
+    "msg": "[NAV] Entered R03 heading +x (y=9.09m, yaw=1\u00b0, left camera)."
+  },
+  {
+    "sim_t": 412.08,
+    "msg": "[POUR] F01-R03-C0039: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 421.65,
+    "msg": "[POUR] F01-R03-C0040: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 430.62,
+    "msg": "[POUR] F01-R03-C0041: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 435.84,
+    "msg": "[RECHECK] track=4 x=10.87m: trunk without fruit yet, taking extra viewpoint."
+  },
+  {
+    "sim_t": 436.56,
+    "msg": "[SKIP_UNCERTAIN] track=4 x=10.87m: trunk found without pomegranate fruit evidence after extra viewpoint; skipping."
+  },
+  {
+    "sim_t": 444.18,
+    "msg": "[POUR] F01-R03-C0042: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 453.6,
+    "msg": "[POUR] F01-R03-C0043: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 462.6,
+    "msg": "[POUR] F01-R03-C0044: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 472.14,
+    "msg": "[POUR] F01-R03-C0045: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 480.93,
+    "msg": "[POUR] F01-R03-C0046: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 490.2,
+    "msg": "[POUR] F01-R03-C0047: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 499.41,
+    "msg": "[POUR] F01-R03-C0048: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 508.68,
+    "msg": "[POUR] F01-R03-C0049: 80.0 mL @ 12.5cm (err 0.0cm)."
+  },
+  {
+    "sim_t": 517.92,
+    "msg": "[POUR] F01-R03-C0050: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 523.08,
+    "msg": "[RECHECK] track=14 x=40.83m: trunk without fruit yet, taking extra viewpoint."
+  },
+  {
+    "sim_t": 523.77,
+    "msg": "[SKIP_UNCERTAIN] track=14 x=40.83m: trunk found without pomegranate fruit evidence after extra viewpoint; skipping."
+  },
+  {
+    "sim_t": 531.39,
+    "msg": "[POUR] F01-R03-C0051: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 538.56,
+    "msg": "[SKIP] F01-R03-C0052: REJECTED: Confidence 0.76 < threshold 0.80."
+  },
+  {
+    "sim_t": 547.68,
+    "msg": "[POUR] F01-R03-C0053: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 556.8,
+    "msg": "[POUR] F01-R03-C0054: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 566.28,
+    "msg": "[POUR] F01-R03-C0055: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 575.55,
+    "msg": "[POUR] F01-R03-C0056: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 582.24,
+    "msg": "[NAV] R03 done \u2014 headland U-turn to R04."
+  },
+  {
+    "sim_t": 600.48,
+    "msg": "[NAV] Entered R04 heading -x (y=13.58m, yaw=179\u00b0, right camera)."
+  },
+  {
+    "sim_t": 612.78,
+    "msg": "[POUR] F01-R04-C0057: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 622.17,
+    "msg": "[POUR] F01-R04-C0058: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 631.44,
+    "msg": "[POUR] F01-R04-C0059: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 640.65,
+    "msg": "[POUR] F01-R04-C0060: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 650.01,
+    "msg": "[POUR] F01-R04-C0061: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 658.92,
+    "msg": "[POUR] F01-R04-C0062: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 668.46,
+    "msg": "[POUR] F01-R04-C0063: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 677.61,
+    "msg": "[POUR] F01-R04-C0064: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 686.85,
+    "msg": "[POUR] F01-R04-C0065: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 695.97,
+    "msg": "[POUR] F01-R04-C0066: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 701.28,
+    "msg": "[RECHECK] track=11 x=28.69m: trunk without fruit yet, taking extra viewpoint."
+  },
+  {
+    "sim_t": 701.97,
+    "msg": "[SKIP_UNCERTAIN] track=11 x=28.69m: trunk found without pomegranate fruit evidence after extra viewpoint; skipping."
+  },
+  {
+    "sim_t": 709.47,
+    "msg": "[POUR] F01-R04-C0067: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 718.74,
+    "msg": "[POUR] F01-R04-C0068: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 727.92,
+    "msg": "[POUR] F01-R04-C0069: 80.0 mL @ 12.5cm (err 0.4cm)."
+  },
+  {
+    "sim_t": 737.52,
+    "msg": "[POUR] F01-R04-C0070: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 746.61,
+    "msg": "[POUR] F01-R04-C0071: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 755.82,
+    "msg": "[POUR] F01-R04-C0072: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 765.15,
+    "msg": "[POUR] F01-R04-C0073: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 774.27,
+    "msg": "[POUR] F01-R04-C0074: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 781.5,
+    "msg": "[SKIP] F01-R04-C0075: REJECTED: Confidence 0.76 < threshold 0.80."
+  },
+  {
+    "sim_t": 788.25,
+    "msg": "[NAV] R04 done \u2014 headland U-turn to R05."
+  },
+  {
+    "sim_t": 804.12,
+    "msg": "[NAV] Entered R05 heading +x (y=18.11m, yaw=1\u00b0, left camera)."
+  },
+  {
+    "sim_t": 814.65,
+    "msg": "[POUR] F01-R05-C0076: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 823.83,
+    "msg": "[POUR] F01-R05-C0077: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 831.15,
+    "msg": "[SKIP] F01-R05-C0078: REJECTED: Confidence 0.72 < threshold 0.80."
+  },
+  {
+    "sim_t": 844.35,
+    "msg": "[POUR] F01-R05-C0079: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 853.56,
+    "msg": "[POUR] F01-R05-C0080: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 859.05,
+    "msg": "[RECHECK] track=7 x=19.86m: trunk without fruit yet, taking extra viewpoint."
+  },
+  {
+    "sim_t": 859.74,
+    "msg": "[SKIP_UNCERTAIN] track=7 x=19.86m: trunk found without pomegranate fruit evidence after extra viewpoint; skipping."
+  },
+  {
+    "sim_t": 867.12,
+    "msg": "[POUR] F01-R05-C0081: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 874.29,
+    "msg": "[SKIP] F01-R05-C0082: REJECTED: Confidence 0.79 < threshold 0.80."
+  },
+  {
+    "sim_t": 883.56,
+    "msg": "[POUR] F01-R05-C0083: 80.0 mL @ 12.5cm (err 0.2cm)."
+  },
+  {
+    "sim_t": 892.65,
+    "msg": "[POUR] F01-R05-C0084: 80.0 mL @ 12.5cm (err 0.4cm)."
+  },
+  {
+    "sim_t": 902.1,
+    "msg": "[POUR] F01-R05-C0085: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 907.11,
+    "msg": "[RECHECK] track=13 x=37.72m: trunk without fruit yet, taking extra viewpoint."
+  },
+  {
+    "sim_t": 907.83,
+    "msg": "[SKIP_UNCERTAIN] track=13 x=37.72m: trunk found without pomegranate fruit evidence after extra viewpoint; skipping."
+  },
+  {
+    "sim_t": 915.69,
+    "msg": "[POUR] F01-R05-C0086: 80.0 mL @ 12.5cm (err 0.0cm)."
+  },
+  {
+    "sim_t": 924.75,
+    "msg": "[POUR] F01-R05-C0087: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 934.23,
+    "msg": "[POUR] F01-R05-C0088: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 943.29,
+    "msg": "[POUR] F01-R05-C0089: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 952.8,
+    "msg": "[POUR] F01-R05-C0090: 80.0 mL @ 12.5cm (err 0.1cm)."
+  },
+  {
+    "sim_t": 962.1,
+    "msg": "[POUR] F01-R05-C0091: 80.0 mL @ 12.5cm (err 0.3cm)."
+  },
+  {
+    "sim_t": 970.95,
+    "msg": "[POUR] F01-R05-C0092: 80.0 mL @ 12.5cm (err 0.4cm)."
+  },
+  {
+    "sim_t": 977.85,
+    "msg": "[NAV] R05 done \u2014 FIELD COMPLETE (5 rows)."
+  }
+]

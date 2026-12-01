@@ -1,6 +1,6 @@
 # /sim Diagnosis — What's Going Wrong & How to Fix It
 
-Based on the screenshot, `PROJECT_HANDOFF.md`, `live_sim_engine.py`, `full_field_orchard.xml`, `build_orchard_3d_mi300x.py`.
+Based on the screenshot, `PROJECT_HANDOFF.md`, `live_sim_engine.py`, `full_field_orchard.xml`, `scripts/mi300x/build_orchard_3d_mi300x.py`.
 
 ## 1. What the screenshot shows
 

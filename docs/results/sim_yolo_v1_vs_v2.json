@@ -1,0 +1,58 @@
+{
+  "best_sim_seg.pt": {
+    "held_out_farms": {
+      "pomegranate_fruit": {
+        "recall_pct": 81.7,
+        "precision_pct": 100.0,
+        "gt": 131
+      },
+      "trunk_base": {
+        "recall_pct": 7.5,
+        "precision_pct": 94.6,
+        "gt": 464
+      }
+    },
+    "classic_val": {
+      "pomegranate_fruit": {
+        "recall_pct": 94.6,
+        "precision_pct": 100.0,
+        "gt": 56
+      },
+      "trunk_base": {
+        "recall_pct": 100.0,
+        "precision_pct": 100.0,
+        "gt": 45
+      }
+    }
+  },
+  "best_sim_seg_v2.pt": {
+    "held_out_farms": {
+      "pomegranate_fruit": {
+        "recall_pct": 94.7,
+        "precision_pct": 100.0,
+        "gt": 131
+      },
+      "trunk_base": {
+        "recall_pct": 97.4,
+        "precision_pct": 99.3,
+        "gt": 464
+      }
+    },
+    "classic_val": {
+      "pomegranate_fruit": {
+        "recall_pct": 92.9,
+        "precision_pct": 100.0,
+        "gt": 56
+      },
+      "trunk_base": {
+        "recall_pct": 100.0,
+        "precision_pct": 100.0,
+        "gt": 45
+      }
+    }
+  },
+  "n_images": {
+    "held_out_farms": 224,
+    "classic_val": 54
+  }
+}
