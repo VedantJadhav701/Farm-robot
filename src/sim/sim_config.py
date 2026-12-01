@@ -1,9 +1,9 @@
 """
 Simulation Configuration Loader
 ===============================
-Centralized config for MuJoCo orchard simulations so all runners load the
-Phase 4.1 vision weights (models/phase4_v2/best_phase4_v2.pt) consistently and
-fail loudly if required weights are missing.
+Centralized config for MuJoCo orchard simulations. Simulation runs use the simulation-only
+vision weights (models/sim_yolo/); the real-field model (models/phase4_v2/) is kept separate.
+Required weights must exist (runners fail loudly otherwise).
 """
 
 from dataclasses import dataclass
@@ -12,8 +12,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
-
-DEFAULT_SIM_WEIGHTS_PATH = "models/phase4_v2/best_phase4_v2.pt"
+DEFAULT_SIM_WEIGHTS_PATH = "models/sim_yolo/best_sim_seg.pt"
 
 
 @dataclass
@@ -34,7 +33,6 @@ class SimConfig:
     tree_spacing_m: float = 3.0
     memory_db_path: str = "output/crop_memory.db"
     memory_json_dir: str = "output/crop_records"
-
 
 def load_sim_config(config_path: Optional[str] = None) -> SimConfig:
     """Load SimConfig from JSON file (or ORCHARD_SIM_CONFIG env var), or defaults."""
