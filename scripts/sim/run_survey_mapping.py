@@ -26,6 +26,7 @@ from src.mapping import FarmRegistry, PoseEstimator, SurveyMapper, build_farm_ma
 from src.perception.pomegranate_detector import PomegranateVisionDetector
 from src.perception.sim_depth_3d import (depth_buffer_to_meters, estimate_trunk_3d_from_mask,
                                          is_valid_trunk_detection, pixel_depth_to_world_xyz)
+from src.sim.farm_layout import random_farm_layout
 from src.sim.orchard_world_gen import generate_orchard_xml
 
 ROW_SPACING, TREE_SPACING, ROW_Y0, LANE_OFFSET = 4.5, 3.0, 0.85, 0.85
@@ -88,7 +89,25 @@ def perceive(m, d, renderer, detector, cam_ids, conf_thr):
     return trunks, fruits
 
 
-def score(fmap, gt_trees):
+def layout_waypoints(lay, pattern):
+    """Hedgerow farm: drive the interior lane centres (rows on both sides, both cameras map),
+    or the outer lane for a single row."""
+    lanes = lay.lanes_y[1:-1] or lay.lanes_y[:1]
+    order = list(range(len(lanes)))
+    if pattern == "skip":
+        order = order[::2] + order[1::2][::-1]
+    x_lo, x_hi = lay.x_range[0] - 1.5, lay.x_range[1] + 1.5
+    wps, forward = [(0.0, 0.0)], True
+    for k, li in enumerate(order):
+        if k == 0:
+            wps.append((x_lo, 0.0))
+        wps.append((wps[-1][0], lanes[li]))
+        wps.append((x_hi if forward else x_lo, lanes[li]))
+        forward = not forward
+    return wps
+
+
+def score(fmap, gt_trees, posts=()):
     """Match mapped trees to GT within 0.75 m (greedy one-to-one); map frame == world frame
     because the survey starts at the origin marker with known heading."""
     mapped = [t for t in fmap.trees]
@@ -111,6 +130,9 @@ def score(fmap, gt_trees):
         "gt_trees": len(gt_trees), "mapped_trees": len(mapped),
         "recall_pct": round(100 * len(gj) / max(1, len(gt_trees)), 1),
         "false_trees": len(mapped) - len(mi),
+        "false_trees_on_trellis_posts": sum(1 for i, t in enumerate(mapped) if i not in mi and any(
+            math.hypot(t.xy[0] - p[0], t.xy[1] - p[1]) < 0.4 for p in posts)),
+        "false_posts_marked_confirmed": sum(1 for i, t in enumerate(mapped) if i not in mi and t.status == "mapped"),
         "pos_err_cm_mean": round(100 * float(np.mean(errs)), 1) if errs else None,
         "pos_err_cm_p95": round(100 * errs[int(0.95 * (len(errs) - 1))], 1) if errs else None,
         "rows_found": len(fmap.rows),
@@ -158,12 +180,22 @@ def main():
     ap.add_argument("--percept-every", type=int, default=3)
     ap.add_argument("--weights", default="models/sim_yolo/best_sim_seg.pt")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--layout", action="store_true", help="realistic hedgerow farm (random spacing, posts, ragged rows)")
+    ap.add_argument("--row-length", type=float, default=None)
     args = ap.parse_args()
-    tag = f"survey_{args.rows}x{args.trees}_s{args.seed}_{args.pattern}"
+    tag = (f"survey_farm{args.rows}rows_s{args.seed}_{args.pattern}" if args.layout
+           else f"survey_{args.rows}x{args.trees}_s{args.seed}_{args.pattern}")
     out = Path(args.out or f"output/{tag}")
     out.mkdir(parents=True, exist_ok=True)
 
-    info = generate_orchard_xml(str(out / "world.xml"), seed=args.seed, n_rows=args.rows, trees_per_row=args.trees)
+    lay = random_farm_layout(args.seed, args.rows, row_length_m=args.row_length) if args.layout else None
+    if lay is not None:
+        # Lane-centre driving puts trunks ~rs/2 away, beyond the classic 2 m clip range
+        info = generate_orchard_xml(str(out / "world.xml"), seed=args.seed, layout=lay, ground="grass",
+                                    map_znear=0.01, map_zfar=8.0)
+    else:
+        info = generate_orchard_xml(str(out / "world.xml"), seed=args.seed, n_rows=args.rows, trees_per_row=args.trees)
+    posts = [(o.trunk_base_m[0], o.trunk_base_m[1]) for o in info["objects"] if o.kind == "trellis_post"]
     gt_trees = [(o.trunk_base_m[0], o.trunk_base_m[1], int(o.row_id[1:]) - 1)
                 for o in info["objects"] if o.kind == "pomegranate_tree"]
     m = mujoco.MjModel.from_xml_path(str(out / "world.xml"))
@@ -173,7 +205,10 @@ def main():
     renderer = mujoco.Renderer(m, 480, 640)
     detector = PomegranateVisionDetector(weights_path=args.weights, confidence_threshold=0.70, nms_conf=0.22, require_yolo=True)
 
-    driver = WaypointDriver(survey_waypoints(args.rows, args.trees, args.pattern), v_cruise=0.5)
+    wps = layout_waypoints(lay, args.pattern) if lay is not None else survey_waypoints(args.rows, args.trees, args.pattern)
+    driver = WaypointDriver(wps, v_cruise=0.5)
+    row_ys = ([float(np.mean([t[1] for t in r.trees])) for r in lay.rows] if lay is not None
+              else [ROW_Y0 + r * ROW_SPACING for r in range(args.rows)])
     est = {mode: PoseEstimator(mode=mode, seed=101 + k) for k, mode in enumerate(args.modes)}
     mappers = {mode: SurveyMapper() for mode in args.modes}
     true_path, est_paths = [], {mode: [] for mode in args.modes}
@@ -196,7 +231,7 @@ def main():
         tick += 1
         x, y, _, yaw = chassis_pose(d)
         v_fwd = forward_speed(float(d.qvel[0]), float(d.qvel[1]), yaw)
-        under_canopy = any(abs(y - (ROW_Y0 + r * ROW_SPACING)) < 1.2 for r in range(args.rows))
+        under_canopy = any(abs(y - ry) < 1.2 for ry in row_ys) or (lay is not None and lay.x_range[0] < x < lay.x_range[1])
         for mode, e in est.items():
             e.predict(v_fwd, float(d.qvel[5]), dt)
             e.gnss_update(tick * dt, x, y, under_canopy=under_canopy)
@@ -213,6 +248,8 @@ def main():
                   f"x={x:6.2f} y={y:5.2f} landmarks={len(mappers[args.modes[0]].landmarks)}", flush=True)
 
     report = {"seed": args.seed, "rows": args.rows, "trees_per_row": args.trees, "pattern": args.pattern,
+              "layout": None if lay is None else {"row_spacing_m": lay.row_spacing_m, "tree_spacing_m": lay.tree_spacing_m,
+                                                  "trees": lay.n_trees, "posts": len(posts)},
               "sim_time_s": round(tick * dt, 1), "wall_s": round(time.time() - t0, 1),
               "path_length_m": round(sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(true_path, true_path[1:])), 1),
               "modes": {}}
@@ -222,7 +259,7 @@ def main():
                               est_paths[mode], localization_mode=mode)
         path = reg.save(fmap)
         ex, ey, _ = est[mode].pose
-        report["modes"][mode] = {**score(fmap, gt_trees),
+        report["modes"][mode] = {**score(fmap, gt_trees, posts),
                                  "final_pose_drift_m": round(math.hypot(ex - true_path[-1][0], ey - true_path[-1][1]), 2),
                                  "landmark_corrections": mappers[mode].n_corrections, "map_file": str(path)}
         draw_map(out / f"map_{mode}.png", fmap, gt_trees, true_path, est_paths[mode])

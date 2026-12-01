@@ -16,8 +16,10 @@ Generates realistic pomegranate orchard MuJoCo XML worlds from a random seed:
 from dataclasses import dataclass
 from pathlib import Path
 import random
-from typing import List, Dict, Any, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
+
+from src.sim.farm_layout import FarmLayout
 
 
 @dataclass
@@ -64,6 +66,135 @@ def _camera_xyaxes_looking_y(
     return " ".join(f"{v:.4f}" for v in [*x_cam, *y_cam])
 
 
+def _tree_body(rng: random.Random, tid: str, tx: float, ty: float, row_label: str,
+               canopy_spread: float = 1.0, canopy_height: float = 1.0) -> Tuple[str, WorldObjectGT]:
+    """One pomegranate tree body (multi-stem trunk, canopy, fruits). canopy_spread widens the
+    canopy in x/y only so neighbouring trees merge into a hedgerow; 1.0 = classic world."""
+    tz = 0.08
+
+    # Randomized trunk radius & multi-stem geometry
+    trunk_h = rng.uniform(0.44, 0.60)
+    trunk_r = rng.uniform(0.032, 0.068)
+    s1_dx, s1_dy = rng.uniform(-0.06, 0.06), rng.uniform(-0.05, 0.05)
+    s2_dx, s2_dy = rng.uniform(0.05, 0.15), rng.uniform(-0.08, 0.08)
+
+    c_z = trunk_h + rng.uniform(0.15, 0.22)
+    c_scale = rng.uniform(0.88, 1.15)
+    fruits_xml = []
+    fruit_geom_names: List[str] = []
+    fruit_world_list: List[Tuple[float, float, float]] = []
+    n_fruits = rng.randint(4, 7)
+    for f_i in range(n_fruits):
+        ang = (2.0 * np.pi * f_i / n_fruits) + rng.uniform(-0.35, 0.35)
+        fr_r = rng.uniform(0.18, 0.34) * c_scale * canopy_spread
+        fy_off = -abs(np.sin(ang)) * fr_r if f_i % 2 == 0 else np.sin(ang) * fr_r
+        fx_off = np.cos(ang) * fr_r
+        fz_off = c_z + rng.uniform(-0.14, 0.20)
+        fr_sz = rng.uniform(0.040, 0.056)
+        fg_name = f"{tid}_fruit_{f_i}"
+        fruit_geom_names.append(fg_name)
+        fruits_xml.append(
+            f'      <geom name="{fg_name}" type="sphere" size="{fr_sz:.3f}" pos="{fx_off:.3f} {fy_off:.3f} {fz_off:.3f}" material="mat_fruit"/>'
+        )
+        fruit_world_list.append((round(tx + fx_off, 4), round(ty + fy_off, 4), round(tz + fz_off, 4)))
+
+    # Optional low foliage occlusion near stem on ~30% of trees.
+    # All tree foliage is visual-only (contype/conaffinity 0): real leaves are compliant,
+    # and as rigid solids they blocked the arm at the root ring and shoved the rover
+    # (all G2 timeouts in the seed-301 100-tree run). Stems, collar, bed stay rigid.
+    occ_xml = ""
+    if rng.random() < 0.30:
+        occ_x = rng.uniform(-0.16, 0.16)
+        occ_y = rng.uniform(-0.22, -0.10)
+        occ_z = rng.uniform(0.24, 0.36)
+        occ_xml = f'\n      <geom type="ellipsoid" size="0.14 0.11 0.09" pos="{occ_x:.3f} {occ_y:.3f} {occ_z:.3f}" contype="0" conaffinity="0" material="mat_leaf"/>'
+
+    trunk_geoms = [f"{tid}_collar", f"{tid}_stem1", f"{tid}_stem2", f"{tid}_stem3"]
+    tree_xml = f"""    <body name="{tid}" pos="{tx:.3f} {ty:.3f} {tz:.3f}">
+      <geom name="{tid}_collar" type="cylinder" size="{trunk_r * 1.25:.3f} 0.055" pos="0 0 0.04" material="mat_collar"/>
+      <geom name="{tid}_stem1" type="capsule" fromto="0 0 0 {s1_dx:.3f} {s1_dy:.3f} {trunk_h:.3f}" size="{trunk_r:.3f}" material="mat_bark"/>
+      <geom name="{tid}_stem2" type="capsule" fromto="0.02 0 0.05 {s2_dx:.3f} {s2_dy:.3f} {trunk_h + 0.08:.3f}" size="{trunk_r * 0.72:.3f}" material="mat_bark"/>
+      <geom name="{tid}_stem3" type="capsule" fromto="-0.02 -0.01 0.05 {-s2_dx * 0.8:.3f} {-0.08:.3f} {trunk_h + 0.04:.3f}" size="{trunk_r * 0.65:.3f}" material="mat_bark"/>
+      <geom type="ellipsoid" size="{0.34*c_scale*canopy_spread:.3f} {0.32*c_scale*canopy_spread:.3f} {0.24*c_scale*canopy_height:.3f}" pos="0 0 {c_z:.3f}" contype="0" conaffinity="0" material="mat_leaf_dark"/>
+      <geom type="ellipsoid" size="{0.28*c_scale*canopy_spread:.3f} {0.26*c_scale*canopy_spread:.3f} {0.20*c_scale*canopy_height:.3f}" pos="-0.12 -0.06 {c_z + 0.14:.3f}" contype="0" conaffinity="0" material="mat_leaf"/>
+      <geom type="ellipsoid" size="{0.26*c_scale*canopy_spread:.3f} {0.26*c_scale*canopy_spread:.3f} {0.20*c_scale*canopy_height:.3f}" pos="0.14 0.06 {c_z + 0.12:.3f}" contype="0" conaffinity="0" material="mat_leaf"/>
+      <geom type="ellipsoid" size="{0.24*c_scale*canopy_spread:.3f} {0.22*c_scale*canopy_spread:.3f} {0.18*c_scale*canopy_height:.3f}" pos="0.02 -0.14 {c_z - 0.04:.3f}" contype="0" conaffinity="0" material="mat_leaf"/>{occ_xml}
+{chr(10).join(fruits_xml)}
+    </body>"""
+    return tree_xml, WorldObjectGT(
+        obj_id=tid,
+        kind="pomegranate_tree",
+        row_id=row_label,
+        pos_m=(round(tx, 4), round(ty, 4), tz),
+        trunk_base_m=(round(tx, 4), round(ty, 4), round(tz + 0.01, 4)),
+        trunk_radius_m=round(trunk_r, 4),
+        trunk_geom_names=trunk_geoms,
+        fruit_geom_names=fruit_geom_names,
+        fruit_positions_m=fruit_world_list,
+    )
+
+
+def _layout_bodies(layout: FarmLayout, rng: random.Random, bodies_xml: List[str],
+                   gt_objects: List[WorldObjectGT]) -> Tuple[float, float]:
+    """Hedgerow farm from a FarmLayout: trees, drip pipe and trellis (posts + visual-only wires)
+    per row, weeds/rocks along rows, bushes outside the field. Returns (max_x, max_y)."""
+    lrng = np.random.default_rng(layout.seed * 104729 + 3)
+
+    def gt(obj_id, kind, row_label, x, y, z):
+        return WorldObjectGT(obj_id=obj_id, kind=kind, row_id=row_label, pos_m=(round(x, 4), round(y, 4), z),
+                             trunk_base_m=(round(x, 4), round(y, 4), z), trunk_radius_m=0.0,
+                             trunk_geom_names=[], fruit_geom_names=[], fruit_positions_m=[])
+
+    for row in layout.rows:
+        label = f"R{row.row_idx + 1:02d}"
+        for (ax, ay), (bx, by) in zip(row.line, row.line[1:]):
+            bodies_xml.append(f'    <geom type="capsule" fromto="{ax:.3f} {ay - 0.04:.3f} 0.03 {bx:.3f} {by - 0.04:.3f} 0.03" '
+                              f'size="0.012" material="mat_pipe"/>')
+        for t_idx, (tx, ty) in enumerate(row.trees):
+            tree_xml, tree_gt = _tree_body(rng, f"tree_r{row.row_idx}_t{t_idx}", tx, ty, label,
+                                           canopy_spread=layout.canopy_spread,
+                                           canopy_height=layout.canopy_height)
+            bodies_xml.append(tree_xml)
+            gt_objects.append(tree_gt)
+        for p_idx, (px, py) in enumerate(row.posts):
+            pid = f"post_r{row.row_idx}_{p_idx}"
+            bodies_xml.append(f'    <body name="{pid}" pos="{px:.3f} {py:.3f} 0">\n'
+                              f'      <geom type="cylinder" size="0.035 0.65" pos="0 0 0.65" material="mat_post"/>\n    </body>')
+            gt_objects.append(gt(pid, "trellis_post", label, px, py, 0.0))
+        for (ax, ay), (bx, by) in zip(row.posts, row.posts[1:]):
+            for wz in (0.55, 1.05):
+                bodies_xml.append(f'    <geom type="capsule" fromto="{ax:.3f} {ay:.3f} {wz} {bx:.3f} {by:.3f} {wz}" size="0.004" '
+                                  f'contype="0" conaffinity="0" material="mat_wire"/>')
+        xs = [t[0] for t in row.trees]
+        for k in range(max(2, len(row.trees) // 5)):
+            wx = float(lrng.uniform(min(xs), max(xs)))
+            side = 1.0 if lrng.random() < 0.5 else -1.0
+            wy = float(np.interp(wx, [p[0] for p in row.line], [p[1] for p in row.line])) + side * lrng.uniform(0.25, 0.45)
+            wid = f"weed_r{row.row_idx}_{k}"
+            bodies_xml.append(f'    <body name="{wid}" pos="{wx:.3f} {wy:.3f} 0.01">\n'
+                              f'      <geom type="capsule" fromto="0 0 0 -0.05 0.03 0.12" size="0.015" material="mat_weed"/>\n'
+                              f'      <geom type="capsule" fromto="0 0 0 0.06 -0.02 0.14" size="0.015" material="mat_weed"/>\n    </body>')
+            gt_objects.append(gt(wid, "weed_cluster", label, wx, wy, 0.01))
+        for k in range(max(1, len(row.trees) // 10)):
+            kx = float(lrng.uniform(min(xs), max(xs)))
+            ky = float(np.interp(kx, [p[0] for p in row.line], [p[1] for p in row.line])) + float(lrng.choice([-1, 1])) * lrng.uniform(0.3, 0.5)
+            kid = f"rock_r{row.row_idx}_{k}"
+            bodies_xml.append(f'    <body name="{kid}" pos="{kx:.3f} {ky:.3f} 0.04">\n'
+                              f'      <geom type="ellipsoid" size="0.09 0.07 0.05" material="mat_rock"/>\n    </body>')
+            gt_objects.append(gt(kid, "rock", label, kx, ky, 0.04))
+    x0, x1 = layout.x_range
+    y_top = layout.lanes_y[-1]
+    for b_i in range(4):                                      # non-pomegranate bushes outside the field
+        bx = float(lrng.uniform(x0, x1))
+        by = -layout.row_spacing_m * 0.5 - 2.5 if b_i % 2 == 0 else y_top + layout.row_spacing_m * 0.5 + 2.5
+        bid = f"bush_out_{b_i}"
+        bodies_xml.append(f'    <body name="{bid}" pos="{bx:.3f} {by:.3f} 0.02">\n'
+                          f'      <geom type="cylinder" size="0.03 0.15" pos="0 0 0.15" material="mat_bark"/>\n'
+                          f'      <geom type="ellipsoid" size="0.32 0.32 0.25" pos="0 0 0.42" material="mat_leaf_dark"/>\n    </body>')
+        gt_objects.append(gt(bid, "non_pomegranate_bush", "outside", bx, by, 0.02))
+    return x1 + 3.0, y_top + 3.0
+
+
 def generate_orchard_xml(
     out_xml_path: str,
     seed: int = 42,
@@ -78,8 +209,17 @@ def generate_orchard_xml(
     n_bushes: int = 3,
     n_rocks: int = 4,
     camera_jitter: bool = True,
+    layout: Optional["FarmLayout"] = None,
+    ground: str = "soil",
+    map_znear: float = 0.0005,
+    map_zfar: float = 2.0,
 ) -> Dict[str, Any]:
-    """Generate a seeded MuJoCo orchard XML and return ground-truth metadata."""
+    """Generate a seeded MuJoCo orchard XML and return ground-truth metadata.
+
+    layout: a FarmLayout (src/sim/farm_layout.py) for realistic hedgerow farms; when None the
+    classic grid world is produced byte-identically. ground="grass" for grass lanes.
+    map_znear/map_zfar: camera clip range (lane-centre driving needs > 2 m).
+    """
     rng = random.Random(seed)
     np_rng = np.random.default_rng(seed)
 
@@ -127,7 +267,7 @@ def generate_orchard_xml(
     bed_half_x = max_x / 2.0 + 1.5
     bed_cx = max_x / 2.0 - 0.5
 
-    for r_idx in range(n_rows):
+    for r_idx in (range(n_rows) if layout is None else ()):
         ry = row_y_start + r_idx * row_spacing_m
         bodies_xml.append(
             f'    <geom name="bed_r{r_idx}" type="box" size="{bed_half_x:.2f} 0.34 0.045" '
@@ -144,73 +284,18 @@ def generate_orchard_xml(
                 continue
             tx = 1.8 + t_idx * tree_spacing_m + float(np_rng.uniform(-jitter_m, jitter_m))
             ty = ry + float(np_rng.uniform(-jitter_m * 0.5, jitter_m * 0.5))
-            tz = 0.08
-            tid = f"tree_r{r_idx}_t{t_idx}"
-
-            # Randomized trunk radius & multi-stem geometry
-            trunk_h = rng.uniform(0.44, 0.60)
-            trunk_r = rng.uniform(0.032, 0.068)
-            s1_dx, s1_dy = rng.uniform(-0.06, 0.06), rng.uniform(-0.05, 0.05)
-            s2_dx, s2_dy = rng.uniform(0.05, 0.15), rng.uniform(-0.08, 0.08)
-
-            c_z = trunk_h + rng.uniform(0.15, 0.22)
-            c_scale = rng.uniform(0.88, 1.15)
-            fruits_xml = []
-            fruit_geom_names: List[str] = []
-            fruit_world_list: List[Tuple[float, float, float]] = []
-            n_fruits = rng.randint(4, 7)
-            for f_i in range(n_fruits):
-                ang = (2.0 * np.pi * f_i / n_fruits) + rng.uniform(-0.35, 0.35)
-                fr_r = rng.uniform(0.18, 0.34) * c_scale
-                fy_off = -abs(np.sin(ang)) * fr_r if f_i % 2 == 0 else np.sin(ang) * fr_r
-                fx_off = np.cos(ang) * fr_r
-                fz_off = c_z + rng.uniform(-0.14, 0.20)
-                fr_sz = rng.uniform(0.040, 0.056)
-                fg_name = f"{tid}_fruit_{f_i}"
-                fruit_geom_names.append(fg_name)
-                fruits_xml.append(
-                    f'      <geom name="{fg_name}" type="sphere" size="{fr_sz:.3f}" pos="{fx_off:.3f} {fy_off:.3f} {fz_off:.3f}" material="mat_fruit"/>'
-                )
-                fruit_world_list.append((round(tx + fx_off, 4), round(ty + fy_off, 4), round(tz + fz_off, 4)))
-
-            # Optional low foliage occlusion near stem on ~30% of trees.
-            # All tree foliage is visual-only (contype/conaffinity 0): real leaves are compliant,
-            # and as rigid solids they blocked the arm at the root ring and shoved the rover
-            # (all G2 timeouts in the seed-301 100-tree run). Stems, collar, bed stay rigid.
-            occ_xml = ""
-            if rng.random() < 0.30:
-                occ_x = rng.uniform(-0.16, 0.16)
-                occ_y = rng.uniform(-0.22, -0.10)
-                occ_z = rng.uniform(0.24, 0.36)
-                occ_xml = f'\n      <geom type="ellipsoid" size="0.14 0.11 0.09" pos="{occ_x:.3f} {occ_y:.3f} {occ_z:.3f}" contype="0" conaffinity="0" material="mat_leaf"/>'
-
-            trunk_geoms = [f"{tid}_collar", f"{tid}_stem1", f"{tid}_stem2", f"{tid}_stem3"]
-            tree_xml = f"""    <body name="{tid}" pos="{tx:.3f} {ty:.3f} {tz:.3f}">
-      <geom name="{tid}_collar" type="cylinder" size="{trunk_r * 1.25:.3f} 0.055" pos="0 0 0.04" material="mat_collar"/>
-      <geom name="{tid}_stem1" type="capsule" fromto="0 0 0 {s1_dx:.3f} {s1_dy:.3f} {trunk_h:.3f}" size="{trunk_r:.3f}" material="mat_bark"/>
-      <geom name="{tid}_stem2" type="capsule" fromto="0.02 0 0.05 {s2_dx:.3f} {s2_dy:.3f} {trunk_h + 0.08:.3f}" size="{trunk_r * 0.72:.3f}" material="mat_bark"/>
-      <geom name="{tid}_stem3" type="capsule" fromto="-0.02 -0.01 0.05 {-s2_dx * 0.8:.3f} {-0.08:.3f} {trunk_h + 0.04:.3f}" size="{trunk_r * 0.65:.3f}" material="mat_bark"/>
-      <geom type="ellipsoid" size="{0.34*c_scale:.3f} {0.32*c_scale:.3f} {0.24*c_scale:.3f}" pos="0 0 {c_z:.3f}" contype="0" conaffinity="0" material="mat_leaf_dark"/>
-      <geom type="ellipsoid" size="{0.28*c_scale:.3f} {0.26*c_scale:.3f} {0.20*c_scale:.3f}" pos="-0.12 -0.06 {c_z + 0.14:.3f}" contype="0" conaffinity="0" material="mat_leaf"/>
-      <geom type="ellipsoid" size="{0.26*c_scale:.3f} {0.26*c_scale:.3f} {0.20*c_scale:.3f}" pos="0.14 0.06 {c_z + 0.12:.3f}" contype="0" conaffinity="0" material="mat_leaf"/>
-      <geom type="ellipsoid" size="{0.24*c_scale:.3f} {0.22*c_scale:.3f} {0.18*c_scale:.3f}" pos="0.02 -0.14 {c_z - 0.04:.3f}" contype="0" conaffinity="0" material="mat_leaf"/>{occ_xml}
-{chr(10).join(fruits_xml)}
-    </body>"""
+            tree_xml, tree_gt = _tree_body(rng, f"tree_r{r_idx}_t{t_idx}", tx, ty, f"R{r_idx + 1:02d}")
             bodies_xml.append(tree_xml)
-            gt_objects.append(WorldObjectGT(
-                obj_id=tid,
-                kind="pomegranate_tree",
-                row_id=f"R{r_idx + 1:02d}",
-                pos_m=(round(tx, 4), round(ty, 4), tz),
-                trunk_base_m=(round(tx, 4), round(ty, 4), round(tz + 0.01, 4)),
-                trunk_radius_m=round(trunk_r, 4),
-                trunk_geom_names=trunk_geoms,
-                fruit_geom_names=fruit_geom_names,
-                fruit_positions_m=fruit_world_list,
-            ))
+            gt_objects.append(tree_gt)
+
+    if layout is not None:
+        max_x, max_y = _layout_bodies(layout, rng, bodies_xml, gt_objects)
+        bed_cx = (layout.x_range[0] + layout.x_range[1]) / 2.0
+        if ground == "grass":
+            soil_r, soil_g, soil_b = 0.32, 0.46, 0.20
 
     # Unlabelled distractors per row
-    for r_idx in range(n_rows):
+    for r_idx in (range(n_rows) if layout is None else ()):
         ry = row_y_start + r_idx * row_spacing_m
         for w_i in range(n_weeds):
             wx = rng.uniform(1.0, max_x - 1.5)
@@ -258,6 +343,11 @@ def generate_orchard_xml(
                 trunk_radius_m=0.0, trunk_geom_names=[], fruit_geom_names=[], fruit_positions_m=[],
             ))
 
+    soil_builtin, soil_random = ("checker", "0.14") if ground != "grass" else ("flat", "0.35")
+    # Only emitted for layout farms, so classic grid worlds stay byte-identical
+    extra_materials = "" if layout is None else (
+        '\n    <material name="mat_post" rgba="0.55 0.45 0.32 1" roughness="0.9"/>'
+        '\n    <material name="mat_wire" rgba="0.35 0.36 0.38 1" specular="0.6"/>')
     ground_sx = max(60.0, max_x + 15.0)
     ground_sy = max(40.0, max_y + 15.0)
     xml = f"""<mujoco model="orchard_seeded_{seed}">
@@ -265,7 +355,7 @@ def generate_orchard_xml(
   <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast"/>
 
   <visual>
-    <map znear="0.0005" zfar="2.0"/>
+    <map znear="{map_znear}" zfar="{map_zfar}"/>
     <headlight ambient="{amb:.2f} {amb:.2f} {amb:.2f}" diffuse="{diff*tint_r:.2f} {diff*tint_g:.2f} {diff*tint_b:.2f}" specular="0.25 0.25 0.25"/>
     <rgba haze="0.82 0.88 0.94 1"/>
     <global fovy="68" offwidth="1280" offheight="720"/>
@@ -273,7 +363,7 @@ def generate_orchard_xml(
 
   <asset>
     <texture type="skybox" builtin="gradient" rgb1="0.48 0.74 0.96" rgb2="0.88 0.94 1.0" width="512" height="512"/>
-    <texture name="tex_soil" type="2d" builtin="checker" rgb1="{soil_r:.2f} {soil_g:.2f} {soil_b:.2f}" rgb2="{soil_r*0.84:.2f} {soil_g*0.84:.2f} {soil_b*0.84:.2f}" width="512" height="512" random="0.14"/>
+    <texture name="tex_soil" type="2d" builtin="{soil_builtin}" rgb1="{soil_r:.2f} {soil_g:.2f} {soil_b:.2f}" rgb2="{soil_r*0.84:.2f} {soil_g*0.84:.2f} {soil_b*0.84:.2f}" width="512" height="512" random="{soil_random}"/>
     <texture name="tex_ridge" type="2d" builtin="flat" rgb1="{soil_r*0.78:.2f} {soil_g*0.76:.2f} {soil_b*0.74:.2f}" width="256" height="256" random="0.12"/>
     <texture name="tex_bark" type="2d" builtin="flat" rgb1="{bark_r:.2f} {bark_g:.2f} {bark_b:.2f}" width="128" height="128" random="0.14"/>
     <texture name="tex_collar" type="2d" builtin="flat" rgb1="{bark_r*0.82:.2f} {bark_g*0.82:.2f} {bark_b*0.80:.2f}" width="128" height="128" random="0.10"/>
@@ -287,7 +377,7 @@ def generate_orchard_xml(
     <material name="mat_soil" texture="tex_soil" texrepeat="16 16" roughness="0.96" reflectance="0.01"/>
     <material name="mat_ridge" texture="tex_ridge" roughness="0.96"/>
     <material name="mat_pipe" rgba="0.07 0.07 0.08 1" roughness="0.6"/>
-    <material name="mat_rock" rgba="0.48 0.47 0.45 1" roughness="0.95"/>
+    <material name="mat_rock" rgba="0.48 0.47 0.45 1" roughness="0.95"/>{extra_materials}
     <material name="mat_chassis" texture="tex_chassis" specular="0.4" shininess="0.3"/>
     <material name="mat_arm" texture="tex_arm" specular="0.6" shininess="0.5"/>
     <material name="mat_metal" rgba="0.72 0.76 0.82 1" specular="0.8" shininess="0.8"/>
