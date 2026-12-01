@@ -1,0 +1,13 @@
+{
+  "weights_path": "models/sim_yolo/best_sim_seg.pt",
+  "require_yolo": true,
+  "require_llm": true,
+  "slm_model": "pomegranate-dslm:1.5b-q8_0",
+  "confidence_threshold": 0.70,
+  "nms_conf": 0.22,
+  "world_seed": 301,
+  "n_rows": 1,
+  "trees_per_row": 5,
+  "memory_db_path": "output/demo5_crop_memory.db",
+  "memory_json_dir": "output/demo5_crop_records"
+}

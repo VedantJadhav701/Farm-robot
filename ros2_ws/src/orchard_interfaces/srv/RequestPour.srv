@@ -1,0 +1,6 @@
+# Mission -> safety: open the pump for this crop. Only the safety node can open it.
+string crop_id
+float32 dose_ml
+---
+bool accepted
+string reason
