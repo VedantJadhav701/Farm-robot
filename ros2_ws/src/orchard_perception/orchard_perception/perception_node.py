@@ -23,9 +23,10 @@ import rclpy
 from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.parameter import Parameter
-from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
 
@@ -68,18 +69,23 @@ class PerceptionNode(Node):
         self.core = PerceptionCore(detector, confidence_threshold=conf)
         self.get_logger().info(f"System 1 ready: {Path(weights).name} on camera '{cam}', conf {conf:.2f}")
 
-        self.tf = Buffer()
-        # TF on its own thread: poses keep arriving while YOLO is busy on a frame
-        self.tf_listener = TransformListener(self.tf, self, spin_thread=True)
+        # TF on a separate helper node with its own thread. (spin_thread on THIS node let the TF
+        # thread also run the YOLO timer, so poses arrived up to 1 s late and 29% of frames
+        # were dropped as "no pose".)
+        self.tf_node = rclpy.create_node("perception_tf", parameter_overrides=[Parameter("use_sim_time", value=True)])
+        self.tf = Buffer(node=self.tf_node)
+        self.tf_listener = TransformListener(self.tf, self.tf_node, spin_thread=True)
         # RELIABLE: a ~1 MB depth frame sent best-effort is lost whenever one UDP fragment drops
-        qos = QoSProfile(depth=2, reliability=ReliabilityPolicy.RELIABLE)
-        self.create_subscription(Image, f"/camera/{cam}/image_raw", self._img, qos)
-        self.create_subscription(Image, f"/camera/{cam}/depth", self._depth, qos)
-        self.create_subscription(CameraInfo, f"/camera/{cam}/camera_info", self._info, qos)
+        self.cam_qos = QoSProfile(depth=2, reliability=ReliabilityPolicy.RELIABLE)
+        self.cam, self.cam_subs = None, []
+        self.latest_img, self.depths, self.info = None, {}, None
+        self._subscribe(cam)
+        # Mission selects the camera facing the row (left when driving +x, right when driving -x)
+        self.create_subscription(String, "/perception/camera_select", self._select,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.pub = self.create_publisher(TreeEvidence, "/perception/trees", 50)
         self.pub_ann = self.create_publisher(Image, "/perception/image_annotated", 2)
         self.create_service(Trigger, "/perception/reset", self._reset)
-        self.latest_img, self.depths, self.info = None, {}, None
         self.last_done = -1
         self.frames = 0
         self.stats = {"images": 0, "processed": 0, "no_pose": 0, "dropped": 0, "proc_s": 0.0, "with_det": 0}
@@ -96,6 +102,21 @@ class PerceptionNode(Node):
             f"frames in {s['images']}, processed {s['processed']} ({s['with_det']} with detections, "
             f"{mean_ms:.0f} ms each), unprocessed {s['dropped']}, no pose {s['no_pose']}, "
             f"trees {len(self.core.tracker.tracks)}")
+
+    def _subscribe(self, cam):
+        for sub in self.cam_subs:
+            self.destroy_subscription(sub)       # unsubscribed camera is no longer rendered
+        q = self.cam_qos
+        self.cam_subs = [self.create_subscription(Image, f"/camera/{cam}/image_raw", self._img, q),
+                         self.create_subscription(Image, f"/camera/{cam}/depth", self._depth, q),
+                         self.create_subscription(CameraInfo, f"/camera/{cam}/camera_info", self._info, q)]
+        self.cam, self.latest_img, self.depths, self.info = cam, None, {}, None
+
+    def _select(self, m):
+        if m.data in ("left", "right") and m.data != self.cam:
+            self._subscribe(m.data)
+            self.core.reset()                    # tracks belong to the previous row
+            self.get_logger().info(f"camera -> {m.data}, tracks cleared")
 
     def _img(self, m):
         prev = self.latest_img
@@ -119,7 +140,7 @@ class PerceptionNode(Node):
 
     def _camera_view(self, img):
         t = self.tf.lookup_transform(self.odom_frame, img.header.frame_id, Time.from_msg(img.header.stamp),
-                                     timeout=Duration(seconds=0.1))
+                                     timeout=Duration(seconds=0.3))
         tr, q = t.transform.translation, t.transform.rotation
         return PinholeView(self.info.k, img.width, img.height, (tr.x, tr.y, tr.z),
                            quat_to_mat(q.x, q.y, q.z, q.w))

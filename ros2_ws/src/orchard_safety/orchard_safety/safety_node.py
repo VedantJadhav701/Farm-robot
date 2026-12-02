@@ -76,6 +76,7 @@ class SafetyNode(Node):
         self.pub_pump = self.create_publisher(Float32, "/pump/command_ml", 10)
         self.pub_arm = self.create_publisher(Bool, "/arm/enable", 10)
         self.pub_state = self.create_publisher(SafetyState, "/safety/state", 10)
+        self.reported, self.last_result = set(), ("", "", 0.0)
         self.create_service(RequestPour, "/safety/request_pour", self._request_pour)
         self.create_service(Trigger, "/safety/reset_estop", self._reset)
         self.create_timer(1.0 / p("rate_hz", 50.0).value, self._tick)
@@ -148,6 +149,13 @@ class SafetyNode(Node):
                              g3=_gate(c.gates["G3"]), g4=_gate(c.gates["G4"]), pour_crop_id=c.pour_crop or "",
                              delivered_ml=float(c.delivered_ml() or 0.0) if c.pour_crop else 0.0,
                              trees_dosed=sum(r == "COMPLETED" for r in c.results.values()))
+            # Report each finished pour once the flow/valve check is over (delivered volume is final)
+            if c.state.value not in ("POURING", "VERIFY_FLOW"):
+                for crop, res in c.results.items():
+                    if crop not in self.reported:
+                        self.reported.add(crop)
+                        self.last_result = (crop, res, float(c.delivered_ml() or 0.0))
+            st.last_result_crop_id, st.last_result, st.last_delivered_ml = self.last_result
             st.header.stamp = self.get_clock().now().to_msg()
             self.pub_state.publish(st)
         except Exception as e:                     # fail closed

@@ -23,5 +23,6 @@ setup(
         "sim_bridge_node = orchard_sim.sim_bridge_node:main",
         "drive_check = orchard_sim.drive_check:main",
         "step3_check = orchard_sim.step3_check:main",
+        "field_check = orchard_sim.field_check:main",
     ]},
 )

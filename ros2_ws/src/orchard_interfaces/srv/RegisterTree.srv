@@ -1,0 +1,7 @@
+# Mission -> memory: a tree with trunk + fruit evidence was found. Returns its persistent crop_id.
+TreeEvidence evidence
+string row_id
+---
+string crop_id
+bool already_handled           # dosed today / completed / in review / skipped this mission -> do not stop
+string status                  # CropStatus of the record

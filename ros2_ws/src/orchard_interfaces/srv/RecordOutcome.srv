@@ -1,0 +1,10 @@
+# Mission -> memory: what happened at this tree (written to the persistent crop record).
+string crop_id
+string outcome                 # DOSED / REJECTED / NO_EVIDENCE / G2_FAIL / MANUAL_REVIEW / POUR_REFUSED
+float32 dose_ml                # delivered (flow meter)
+float32 nozzle_err_cm
+float32 s2_confidence
+string reason
+geometry_msgs/Point trunk_base # refined trunk base at the stop (odom); all zeros = unknown
+---
+bool ok

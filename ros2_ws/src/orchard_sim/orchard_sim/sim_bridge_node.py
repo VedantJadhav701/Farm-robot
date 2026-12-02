@@ -104,8 +104,13 @@ class SimBridgeNode(Node):
         arm_j = [jid(n) for n in ARM_JOINT_NAMES]
         self.arm_dofs = [int(self.m.jnt_dofadr[j]) for j in arm_j]       # for gravity compensation
         self.arm_qadr = [int(self.m.jnt_qposadr[j]) for j in arm_j]
-        self.arm_q = self.d.ctrl[4:10].copy()
-        self.home_q = self.arm_q.copy()
+        # Stowed pose = the engine's home (src/control/kinematics.ArmKinematics.home_q); start stowed
+        from src.control.kinematics import ArmKinematics
+        self.home_q = np.asarray(ArmKinematics().home_q, dtype=float)
+        self.d.qpos[self.arm_qadr] = self.home_q
+        self.d.ctrl[4:10] = self.home_q
+        mujoco.mj_forward(self.m, self.d)
+        self.arm_q = self.home_q.copy()
         self.base = SkidSteerController()
         self.rng = np.random.default_rng(0)
 

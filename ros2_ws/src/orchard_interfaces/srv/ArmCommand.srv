@@ -1,0 +1,7 @@
+# Mission -> arm_node. POUR: servo the nozzle to the 12.5 cm root ring of this trunk base (odom frame).
+# STOW: return to home. The arm only moves while safety_node enables it (base stopped).
+string mode                    # POUR / STOW
+geometry_msgs/Point trunk_base
+---
+bool accepted
+string reason

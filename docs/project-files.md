@@ -99,6 +99,10 @@ Training for the real-field models on the MI300X: YOLO, the earlier SLM, and pub
 | `src/orchard_safety/safety_node.py` | The ROS 2 node, and the only thing allowed to move the wheels, arm and pump |
 | `src/orchard_perception/` | System 1 node: YOLO on the camera + depth + TF → `/perception/trees` (trunk base and fruit for each tree). Reuses the simulation's 3-D tracker, so its results are identical |
 | `src/orchard_brain/` | System 2 node: `/brain/evaluate` asks the pomegranate DSLM whether to dose one tree; fail-closed; publishes the decision for the safety node |
+| `src/orchard_mission/` | Field mission node: serpentine rows; drive → brake → verify → pour → retract at each tree; headland turns; camera switch per row |
+| `src/orchard_arm/` | Arm node: IK to the 12.5 cm root ring; nozzle error from joint encoders + odometry (the G2 input) |
+| `src/orchard_memory/` | Memory node: persistent crop IDs, dose history and revisit prevention (same SQLite store as the simulation) |
+| `src/orchard_sim/field_check.py`, `launch/field.launch.py`, `scripts/field_run.sh` | Full field mission through ROS 2, scored against the generated world (step-4 acceptance) |
 | `src/orchard_sim/step3_check.py` | Step-3 acceptance run: drive the row, collect the evidence, ask the DSLM, score the result |
 | `src/orchard_sim/sim_bridge_node.py` | Makes MuJoCo look like the real robot on ROS 2: cameras, odometry, IMU, pump, arm |
 | `src/orchard_sim/base_controller.py` | Converts drive commands into wheel motor commands, tuned on the sim rover |

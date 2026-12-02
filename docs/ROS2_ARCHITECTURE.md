@@ -51,6 +51,12 @@ the Raspberry Pi 5. Workspace: [`ros2_ws/`](../ros2_ws).
 | `/perception/reset` | std_srvs/Trigger | mission → perception (new row) |
 | `/brain/evaluate` | orchard_interfaces/EvaluateTree | mission → brain (System 2 DSLM decision for one tree) |
 | `/brain/dose_authorization` | orchard_interfaces/DoseAuthorization | brain → safety (single-use, expires after 10 s) |
+| `/memory/register_tree` | orchard_interfaces/RegisterTree | mission → memory (persistent crop_id; `already_handled` prevents revisits) |
+| `/memory/record_outcome` | orchard_interfaces/RecordOutcome | mission → memory (dose / skip / manual review written to the crop record) |
+| `/arm/command` | orchard_interfaces/ArmCommand | mission → arm (POUR at a trunk base / STOW) |
+| `/arm/joint_command` | std_msgs/Float64MultiArray | arm → arm driver (applied only while `/arm/enable`) |
+| `/perception/camera_select` | std_msgs/String (latched) | mission → perception (`left` driving +x, `right` driving −x) |
+| `/mission/status` | std_msgs/String (JSON, latched) | mission → cockpit, field_check |
 | `/cmd_vel_request` | geometry_msgs/Twist | mission (or teleop) → safety |
 | `/cmd_vel` | geometry_msgs/Twist | **safety** → base driver |
 | `/safety/request_pour` | orchard_interfaces/RequestPour | mission → safety |
@@ -90,6 +96,14 @@ ROS 2 integration test that runs the real node.
   camera pose. A frame with no pose is dropped; the pose is never guessed.
 - **Stop at each tree.** Fusing frames from standstill (as the engine's BRAKE phase does) keeps the
   trunk error near 1 cm. Driving past at 0.3 m/s gave up to 5 cm.
+- **TF listener on a separate helper node.** `spin_thread=True` on the perception node itself let the
+  TF thread also run the YOLO timer: poses arrived up to 1 s late and 29% of frames were dropped. With
+  a dedicated `perception_tf` node, 10 of 2,720 frames were dropped.
+- **Arm home = engine home.** The bridge treated all-zero joints as "home", so G4 could never pass after
+  a pour. Fixed by starting stowed at `ArmKinematics.home_q`.
+- **G2 from encoders, not sim truth.** `arm_node` computes the nozzle position by forward kinematics
+  (validated against MuJoCo's tool tip, ≤ 3 mm). The roll joints are not in the FK, so if either roll
+  encoder reads non-zero the error is "unmeasured" and G2 fails.
 - **System 1 throughput** on a laptop CPU (WSL2) is about 120 ms per frame. On a Pi 5 it will be slower, so
   measure it in step 6 and set the mission's stop time from that number.
 
@@ -100,7 +114,7 @@ ROS 2 integration test that runs the real node.
 | 1 ✅ | `orchard_interfaces`, `orchard_safety` | 17/17 tests pass in ROS 2 Jazzy (incl. 2 ROS integration tests) |
 | 2 ✅ | `sim_bridge_node`: MuJoCo publishes cameras, depth, odom, IMU, joint states; obeys `/cmd_vel`, `/arm/*`, `/pump/*` | drive_check PASS: 1.96 m of 2.0 m driven through the safety node; e-stop → 0 m/s, latched |
 | 3 ✅ | `perception_node` (System 1), `brain_node` (System 2 DSLM) | Same frames → same tree evidence as the monolithic engine (unit test). Live run, 3/3 passes: 5/5 trees found with fruit, trunk error mean 0.4–1.0 cm (max 3.4 cm), 0 false targets, DSLM approved 5/5 at about 1.8 s, a no-fruit case was refused. 29/29 tests. Results: [`step3_summary.json`](results/ros2/step3_summary.json) |
-| 4 | `mission_node` (behaviour tree), `arm_node`, `memory_node` | 100-tree run through ROS 2 ≈ monolithic result (84/100, 0 wrong, 0 double) |
+| 4 ✅ | `mission_node`, `arm_node`, `memory_node` | 100-tree run through ROS 2 (5 rows × 20, seed 301): **91/100 dosed** (monolithic reference 84), 0 false targets, 0 double doses, 0 double stops, trunk error mean 1.3 cm, nozzle error mean 0.21 / max 1.99 cm (from encoders + odometry). 8 trees skipped as uncertain (trunk seen, no fruit), 1 G2 refusal (5.37 cm, queued for retry). 33/33 tests. [`field_100tree_summary.json`](results/ros2/field_100tree_summary.json) |
 | 5 | `localization_node` (robot_localization EKF + navsat_transform), `mapping_node` | survey map matches the current numbers |
 | 6 | Same launch on a Raspberry Pi 5; real drivers swapped in one at a time | bench test criteria in the technical report |
 

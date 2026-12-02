@@ -10,6 +10,9 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/SafetyState.msg"
   "srv/RequestPour.srv"
   "srv/EvaluateTree.srv"
+  "srv/RegisterTree.srv"
+  "srv/RecordOutcome.srv"
+  "srv/ArmCommand.srv"
   DEPENDENCIES std_msgs geometry_msgs)
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()

@@ -1,0 +1,72 @@
+[
+  {
+    "gt_tree": "tree_r0_t0",
+    "row_id": "R01",
+    "gt_x": 1.7722,
+    "gt_y": 0.808,
+    "crop_id": "F01-R01-C0001",
+    "status": "dosed",
+    "trunk_err_cm": 1.37,
+    "dose_ml": 80.0,
+    "doses_count": 1,
+    "nozzle_cm": 0.04,
+    "outcome": "DOSED",
+    "reason": "AUTHORIZED: F01-R01-C0001 \u2014 Pomegranate (Punica granatum) at 96.4% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+  },
+  {
+    "gt_tree": "tree_r0_t1",
+    "row_id": "R01",
+    "gt_x": 4.7573,
+    "gt_y": 0.9098,
+    "crop_id": "F01-R01-C0002",
+    "status": "dosed",
+    "trunk_err_cm": 1.69,
+    "dose_ml": 80.0,
+    "doses_count": 1,
+    "nozzle_cm": 0.47,
+    "outcome": "DOSED",
+    "reason": "AUTHORIZED: F01-R01-C0002 \u2014 Pomegranate (Punica granatum) at 96.1% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+  },
+  {
+    "gt_tree": "tree_r0_t2",
+    "row_id": "R01",
+    "gt_x": 7.9076,
+    "gt_y": 0.8826,
+    "crop_id": "F01-R01-C0003",
+    "status": "dosed",
+    "trunk_err_cm": 2.04,
+    "dose_ml": 80.0,
+    "doses_count": 1,
+    "nozzle_cm": 0.23,
+    "outcome": "DOSED",
+    "reason": "AUTHORIZED: F01-R01-C0003 \u2014 Pomegranate (Punica granatum) at 97.3% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+  },
+  {
+    "gt_tree": "tree_r0_t3",
+    "row_id": "R01",
+    "gt_x": 10.6876,
+    "gt_y": 0.7858,
+    "crop_id": "F01-R01-C0004",
+    "status": "dosed",
+    "trunk_err_cm": 2.8,
+    "dose_ml": 80.0,
+    "doses_count": 1,
+    "nozzle_cm": 0.18,
+    "outcome": "DOSED",
+    "reason": "AUTHORIZED: F01-R01-C0004 \u2014 Pomegranate (Punica granatum) at 96.1% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+  },
+  {
+    "gt_tree": "tree_r0_t4",
+    "row_id": "R01",
+    "gt_x": 13.6639,
+    "gt_y": 0.8615,
+    "crop_id": "F01-R01-C0005",
+    "status": "dosed",
+    "trunk_err_cm": 0.93,
+    "dose_ml": 80.0,
+    "doses_count": 1,
+    "nozzle_cm": 0.43,
+    "outcome": "DOSED",
+    "reason": "AUTHORIZED: F01-R01-C0005 \u2014 Pomegranate (Punica granatum) at 97.3% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+  }
+]

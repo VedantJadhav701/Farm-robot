@@ -18,6 +18,9 @@
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>orchard_perception</exec_depend>
   <exec_depend>orchard_brain</exec_depend>
+  <exec_depend>orchard_arm</exec_depend>
+  <exec_depend>orchard_memory</exec_depend>
+  <exec_depend>orchard_mission</exec_depend>
   <test_depend>python3-pytest</test_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

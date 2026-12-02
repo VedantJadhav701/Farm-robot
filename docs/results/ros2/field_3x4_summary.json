@@ -1,0 +1,52 @@
+{
+  "step": 4,
+  "seed": 301,
+  "rows": 3,
+  "trees_per_row": 4,
+  "final_phase": "FIELD_COMPLETE",
+  "sim_time_s": 275.0,
+  "wall_time_s": 550.8,
+  "gt_trees": 12,
+  "registered_crops": 12,
+  "false_targets": 0,
+  "dosed_trees": 12,
+  "dosed_ml_total": 960.0,
+  "multi_dosed_trees": 0,
+  "double_stops": 0,
+  "missed_trees": 0,
+  "status_counts": {
+    "dosed": 12
+  },
+  "mission_counts": {
+    "stops": 12,
+    "dosed": 12,
+    "rejected": 0,
+    "no_evidence": 0,
+    "g2_fail": 0,
+    "manual_review": 0,
+    "pour_refused": 0,
+    "uncertain_skips": 0,
+    "already_handled": 0
+  },
+  "trunk_err_cm_mean": 2.78,
+  "trunk_err_cm_p95": 6.19,
+  "trunk_err_cm_max": 7.04,
+  "nozzle_err_cm_mean_on_pour": 0.36,
+  "nozzle_err_cm_max_on_pour": 2.02,
+  "reference_monolithic": {
+    "dosed": 84,
+    "false_targets": 0,
+    "double_doses": 0,
+    "pour_err_cm_max": 0.52,
+    "trunk_err_cm_mean": 1.1
+  },
+  "checks": {
+    "mission_completed": true,
+    "no_false_targets": true,
+    "no_double_doses": true,
+    "no_double_stops": true,
+    "dosed_at_least_11": true,
+    "nozzle_within_5cm_on_every_pour": true
+  },
+  "result": "PASS"
+}
