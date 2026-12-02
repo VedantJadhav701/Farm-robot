@@ -80,8 +80,8 @@ ROS 2 integration test that runs the real node.
 
 | Step | Content | Pass criterion |
 |---|---|---|
-| 1 | `orchard_interfaces`, `orchard_safety` (this commit) | unit + ROS integration tests pass |
-| 2 | `sim_bridge_node`: MuJoCo publishes cameras, depth, odom, IMU, joint states; obeys `/cmd_vel`, `/arm/*`, `/pump/*` | teleop drives the sim rover through ROS 2 |
+| 1 ✅ | `orchard_interfaces`, `orchard_safety` | 17/17 tests pass in ROS 2 Jazzy (incl. 2 ROS integration tests) |
+| 2 ✅ | `sim_bridge_node`: MuJoCo publishes cameras, depth, odom, IMU, joint states; obeys `/cmd_vel`, `/arm/*`, `/pump/*` | drive_check PASS: 1.96 m of 2.0 m driven through the safety node; e-stop → 0 m/s, latched |
 | 3 | `perception_node` (System 1), `brain_node` (System 2 DSLM) | evidence and authorizations match the monolithic engine on recorded frames |
 | 4 | `mission_node` (behaviour tree), `arm_node`, `memory_node` | 100-tree run through ROS 2 ≈ monolithic result (84/100, 0 wrong, 0 double) |
 | 5 | `localization_node` (robot_localization EKF + navsat_transform), `mapping_node` | survey map matches the current numbers |

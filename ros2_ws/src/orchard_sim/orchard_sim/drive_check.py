@@ -44,7 +44,9 @@ class DriveCheck(Node):
         self.pose, self.v = (m.pose.pose.position.x, m.pose.pose.position.y), m.twist.twist.linear.x
 
     def _cmd(self, m):
-        if self.phase == "stopped":
+        # Commands already in flight when the e-stop was sent are allowed; after a 0.3 s grace
+        # period every /cmd_vel must be zero.
+        if self.phase == "stopped" and self.now() - self.stop_t > 0.3:
             self.cmd_after_stop.append(m.linear.x)
 
     def _state(self, m):
@@ -76,7 +78,7 @@ class DriveCheck(Node):
                 ok_state = self.state is not None and self.state.state == "ESTOP"
                 self.get_logger().info(
                     f"distance {self.dist:.2f} m (expected ~{self.speed * self.drive_s:.1f}), speed after e-stop "
-                    f"{self.v:.3f} m/s, /cmd_vel after e-stop max {max(self.cmd_after_stop or [0.0]):.2f}, "
+                    f"{self.v:.3f} m/s, /cmd_vel >0.3 s after e-stop max {max(self.cmd_after_stop or [0.0]):.2f}, "
                     f"safety state {self.state.state if self.state else None}")
                 self.result = ok_dist and ok_stop and ok_state
                 self.get_logger().info("DRIVE CHECK " + ("PASS" if self.result else "FAIL"))

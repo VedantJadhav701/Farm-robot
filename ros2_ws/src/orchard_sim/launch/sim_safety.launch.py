@@ -11,6 +11,7 @@ def generate_launch_description():
         DeclareLaunchArgument("sim_config", default_value=""),
         DeclareLaunchArgument("camera_hz", default_value="5.0"),
         Node(package="orchard_sim", executable="sim_bridge_node", output="screen",
-             parameters=[{"camera_hz": LaunchConfiguration("camera_hz")}]),
+             parameters=[{"camera_hz": LaunchConfiguration("camera_hz"),
+                          "sim_config": LaunchConfiguration("sim_config")}]),
         Node(package="orchard_safety", executable="safety_node", output="screen", parameters=[sim_time]),
     ])

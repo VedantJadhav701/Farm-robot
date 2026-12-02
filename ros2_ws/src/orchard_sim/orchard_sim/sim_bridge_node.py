@@ -77,7 +77,8 @@ class SimBridgeNode(Node):
         sys.path.insert(0, str(root))
         from src.sim.orchard_world_gen import generate_orchard_xml
         from src.sim.sim_config import load_sim_config
-        cfg = load_sim_config(p("sim_config", str(root / "configs/sim_100tree_phase3.json")).value)
+        cfg_path = p("sim_config", "").value or str(root / "configs/sim_100tree_phase3.json")
+        cfg = load_sim_config(cfg_path)
         xml = os.path.join(tempfile.mkdtemp(), f"orchard_{cfg.world_seed}.xml")
         generate_orchard_xml(xml, seed=cfg.world_seed, n_rows=cfg.n_rows, trees_per_row=cfg.trees_per_row,
                              row_spacing_m=cfg.row_spacing_m, tree_spacing_m=cfg.tree_spacing_m)

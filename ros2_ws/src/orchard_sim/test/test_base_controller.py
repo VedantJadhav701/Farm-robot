@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 mujoco = pytest.importorskip("mujoco")
-REPO = Path(__file__).resolve().parents[4]
+REPO = Path(os.environ.get("ORCHARD_REPO", Path(__file__).resolve().parents[4]))
 sys.path.insert(0, str(REPO))
 
 from orchard_sim.base_controller import SkidSteerController  # noqa: E402
