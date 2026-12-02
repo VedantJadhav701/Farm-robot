@@ -11,10 +11,13 @@
   <depend>nav_msgs</depend>
   <depend>sensor_msgs</depend>
   <depend>rosgraph_msgs</depend>
+  <depend>tf2_ros</depend>
   <depend>orchard_interfaces</depend>
   <depend>orchard_safety</depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
+  <exec_depend>orchard_perception</exec_depend>
+  <exec_depend>orchard_brain</exec_depend>
   <test_depend>python3-pytest</test_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

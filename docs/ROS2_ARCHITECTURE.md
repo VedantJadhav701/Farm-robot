@@ -45,7 +45,11 @@ the Raspberry Pi 5. Workspace: [`ros2_ws/`](../ros2_ws).
 |---|---|---|
 | `/odom` | nav_msgs/Odometry | base driver / sim → localization, safety |
 | `/imu/data` | sensor_msgs/Imu | IMU / sim → localization, safety |
-| `/perception/trees` | orchard_interfaces/TreeEvidence | perception → mission, mapping |
+| `/camera/{left,right}/image_raw`, `/depth`, `/camera_info` | sensor_msgs/Image (rgb8, 32FC1 m), CameraInfo | camera driver / sim → perception |
+| `/tf`, `/tf_static` | odom → base_link; base_link → camera_{left,right}_optical | base driver + URDF / sim → perception |
+| `/perception/trees` | orchard_interfaces/TreeEvidence | perception → mission, mapping (trunk base in `odom`, distinct fruit count) |
+| `/perception/reset` | std_srvs/Trigger | mission → perception (new row) |
+| `/brain/evaluate` | orchard_interfaces/EvaluateTree | mission → brain (System 2 DSLM decision for one tree) |
 | `/brain/dose_authorization` | orchard_interfaces/DoseAuthorization | brain → safety (single-use, expires after 10 s) |
 | `/cmd_vel_request` | geometry_msgs/Twist | mission (or teleop) → safety |
 | `/cmd_vel` | geometry_msgs/Twist | **safety** → base driver |
@@ -76,13 +80,26 @@ the Raspberry Pi 5. Workspace: [`ros2_ws/`](../ros2_ws).
 Logic lives in `orchard_safety/safety_core.py` (no ROS imports) with 11 unit tests, plus a
 ROS 2 integration test that runs the real node.
 
+## Lessons from step 3
+
+- **Camera topics must be RELIABLE.** A 640×480 depth frame is 1.2 MB. With best-effort
+  delivery the whole frame is lost when any one UDP fragment drops, and only about 35% of frames
+  arrived with their matching depth image: 2 of 5 trees were missed. With RELIABLE (keep-last 2),
+  about 80% of frames are processed and 5/5 trees are found in every run.
+- **TF listener on its own thread** (`spin_thread=True`), and wait up to 100 ms for the
+  camera pose. A frame with no pose is dropped; the pose is never guessed.
+- **Stop at each tree.** Fusing frames from standstill (as the engine's BRAKE phase does) keeps the
+  trunk error near 1 cm. Driving past at 0.3 m/s gave up to 5 cm.
+- **System 1 throughput** on a laptop CPU (WSL2) is about 120 ms per frame. On a Pi 5 it will be slower, so
+  measure it in step 6 and set the mission's stop time from that number.
+
 ## Migration plan
 
 | Step | Content | Pass criterion |
 |---|---|---|
 | 1 ✅ | `orchard_interfaces`, `orchard_safety` | 17/17 tests pass in ROS 2 Jazzy (incl. 2 ROS integration tests) |
 | 2 ✅ | `sim_bridge_node`: MuJoCo publishes cameras, depth, odom, IMU, joint states; obeys `/cmd_vel`, `/arm/*`, `/pump/*` | drive_check PASS: 1.96 m of 2.0 m driven through the safety node; e-stop → 0 m/s, latched |
-| 3 | `perception_node` (System 1), `brain_node` (System 2 DSLM) | evidence and authorizations match the monolithic engine on recorded frames |
+| 3 ✅ | `perception_node` (System 1), `brain_node` (System 2 DSLM) | Same frames → same tree evidence as the monolithic engine (unit test). Live run, 3/3 passes: 5/5 trees found with fruit, trunk error mean 0.4–1.0 cm (max 3.4 cm), 0 false targets, DSLM approved 5/5 at about 1.8 s, a no-fruit case was refused. 29/29 tests. Results: [`step3_summary.json`](results/ros2/step3_summary.json) |
 | 4 | `mission_node` (behaviour tree), `arm_node`, `memory_node` | 100-tree run through ROS 2 ≈ monolithic result (84/100, 0 wrong, 0 double) |
 | 5 | `localization_node` (robot_localization EKF + navsat_transform), `mapping_node` | survey map matches the current numbers |
 | 6 | Same launch on a Raspberry Pi 5; real drivers swapped in one at a time | bench test criteria in the technical report |

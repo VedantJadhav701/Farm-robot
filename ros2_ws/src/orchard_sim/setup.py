@@ -18,9 +18,10 @@ setup(
     maintainer_email="maintainer@example.com",
     description="MuJoCo orchard simulation bridge for ROS 2",
     license="Apache-2.0",
-    tests_require=["pytest"],
+    extras_require={"test": ["pytest"]},
     entry_points={"console_scripts": [
         "sim_bridge_node = orchard_sim.sim_bridge_node:main",
         "drive_check = orchard_sim.drive_check:main",
+        "step3_check = orchard_sim.step3_check:main",
     ]},
 )

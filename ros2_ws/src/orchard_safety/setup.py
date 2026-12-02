@@ -15,6 +15,6 @@ setup(
     maintainer_email="maintainer@example.com",
     description="Deterministic safety supervisor for the orchard robot",
     license="Apache-2.0",
-    tests_require=["pytest"],
+    extras_require={"test": ["pytest"]},
     entry_points={"console_scripts": ["safety_node = orchard_safety.safety_node:main"]},
 )

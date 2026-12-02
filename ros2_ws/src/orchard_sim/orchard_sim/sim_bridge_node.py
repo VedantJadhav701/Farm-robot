@@ -14,6 +14,8 @@ Publishes                                   Subscribes (all come from safety_nod
   /camera/{left,right}/camera_info sensor_msgs/CameraInfo          (from arm_node; applied only
   /pump/flow_total_ml   std_msgs/Float32                            while /arm/enable is true)
   /pump/valve_closed    std_msgs/Bool
+  /tf        odom -> base_link (from the same odometry as /odom)
+  /tf_static base_link -> camera_{left,right}_optical (fixed camera mounts, ROS optical convention)
 
 Odometry is the chassis state plus optional noise (wheel-odometry stand-in); no tree positions
 or other ground truth are published.
@@ -37,7 +39,9 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import CameraInfo, Image, Imu, JointState
+from geometry_msgs.msg import TransformStamped
 from std_msgs.msg import Bool, Float32, Float64MultiArray
+from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
 from .base_controller import SkidSteerController
 
@@ -45,6 +49,14 @@ ARM_JOINTS = 6
 ARM_JOINT_NAMES = ("joint_1_yaw", "joint_2_shoulder", "joint_3_elbow",
                    "joint_4_forearm_roll", "joint_5_wrist_pitch", "joint_6_wrist_roll")
 CAMERAS = {"left": "rover_orchard_cam", "right": "rover_orchard_cam_right"}
+# ROS optical frame (x right, y down, z forward) <-> MuJoCo/OpenGL camera (x right, y up, z back)
+OPTICAL_TO_GL = np.diag([1.0, -1.0, -1.0])
+
+
+def _mat_to_quat_xyzw(r):
+    q = np.zeros(4)
+    mujoco.mju_mat2Quat(q, np.ascontiguousarray(r, dtype=np.float64).reshape(9))
+    return float(q[1]), float(q[2]), float(q[3]), float(q[0])
 
 
 def repo_root() -> Path:
@@ -103,6 +115,9 @@ class SimBridgeNode(Node):
         self.lock = threading.Lock()
 
         sensor_qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.BEST_EFFORT)
+        # Camera frames are ~1 MB: best-effort loses a whole frame when one UDP fragment drops,
+        # so cameras publish RELIABLE (still compatible with best-effort subscribers).
+        cam_qos = QoSProfile(depth=2, reliability=ReliabilityPolicy.RELIABLE)
         self.pub_clock = self.create_publisher(Clock, "/clock", 10)
         self.pub_odom = self.create_publisher(Odometry, "/odom", sensor_qos)
         self.pub_imu = self.create_publisher(Imu, "/imu/data", sensor_qos)
@@ -110,9 +125,12 @@ class SimBridgeNode(Node):
         self.pub_home = self.create_publisher(Bool, "/arm/at_home", 10)   # joint encoders vs stowed pose
         self.pub_flow = self.create_publisher(Float32, "/pump/flow_total_ml", 10)
         self.pub_valve = self.create_publisher(Bool, "/pump/valve_closed", 10)
-        self.pub_img = {k: self.create_publisher(Image, f"/camera/{k}/image_raw", sensor_qos) for k in CAMERAS}
-        self.pub_depth = {k: self.create_publisher(Image, f"/camera/{k}/depth", sensor_qos) for k in CAMERAS}
-        self.pub_info = {k: self.create_publisher(CameraInfo, f"/camera/{k}/camera_info", sensor_qos) for k in CAMERAS}
+        self.pub_img = {k: self.create_publisher(Image, f"/camera/{k}/image_raw", cam_qos) for k in CAMERAS}
+        self.pub_depth = {k: self.create_publisher(Image, f"/camera/{k}/depth", cam_qos) for k in CAMERAS}
+        self.pub_info = {k: self.create_publisher(CameraInfo, f"/camera/{k}/camera_info", cam_qos) for k in CAMERAS}
+        self.tf_pub = TransformBroadcaster(self)
+        self.tf_static = StaticTransformBroadcaster(self)
+        self._publish_camera_mounts()
         self.create_subscription(Twist, "/cmd_vel", self._cmd_vel, 10)
         self.create_subscription(Bool, "/arm/enable", self._arm_enable, 10)
         self.create_subscription(Float64MultiArray, "/arm/joint_command", self._arm_cmd, 10)
@@ -166,7 +184,7 @@ class SimBridgeNode(Node):
                     if self.pour_ml >= self.pump_target:
                         self.pump_open = False
                 t = self.d.time
-            if k % ctrl_every == 0:
+            if k % ctrl_every == 0 or k % cam_every == 0:     # camera frames always have a pose
                 self._publish_state(t)
             if k % cam_every == 0:
                 self._publish_cameras(t)
@@ -205,6 +223,11 @@ class SimBridgeNode(Node):
         v_fwd += self.rng.normal(0.0, self.odom_noise) if self.odom_noise > 0 else 0.0
         o.twist.twist.linear.x, o.twist.twist.angular.z = float(v_fwd), float(v[5])
         self.pub_odom.publish(o)
+        tf = TransformStamped()
+        tf.header.stamp, tf.header.frame_id, tf.child_frame_id = st, "odom", "base_link"
+        tf.transform.translation.x, tf.transform.translation.y, tf.transform.translation.z = map(float, q[:3])
+        tf.transform.rotation = o.pose.pose.orientation
+        self.tf_pub.sendTransform(tf)
         imu = Imu()
         imu.header.stamp, imu.header.frame_id = st, "base_link"
         imu.orientation.w, imu.orientation.x, imu.orientation.y, imu.orientation.z = map(float, q[3:7])
@@ -234,7 +257,7 @@ class SimBridgeNode(Node):
                 self.renderer.disable_depth_rendering()
                 fovy = float(self.m.cam_fovy[cid])
             h, w = rgb.shape[:2]
-            frame = f"camera_{name}"
+            frame = f"camera_{name}_optical"
             img = Image(height=h, width=w, encoding="rgb8", step=w * 3, data=rgb.tobytes())
             img.header.stamp, img.header.frame_id = st, frame
             self.pub_img[name].publish(img)
@@ -245,6 +268,25 @@ class SimBridgeNode(Node):
             info = CameraInfo(height=h, width=w, k=[f, 0.0, w / 2.0, 0.0, f, h / 2.0, 0.0, 0.0, 1.0])
             info.header.stamp, info.header.frame_id = st, frame
             self.pub_info[name].publish(info)
+
+    def _publish_camera_mounts(self):
+        chassis = mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, "rover_chassis")
+        mounts = []
+        for name, cid in self.cam_ids.items():
+            if cid < 0:
+                continue
+            if int(self.m.cam_bodyid[cid]) != chassis:
+                raise RuntimeError(f"camera {name} is not mounted on rover_chassis")
+            r_gl = np.zeros(9)
+            mujoco.mju_quat2Mat(r_gl, self.m.cam_quat[cid])
+            t = TransformStamped()
+            t.header.stamp = stamp(self.d.time)
+            t.header.frame_id, t.child_frame_id = "base_link", f"camera_{name}_optical"
+            t.transform.translation.x, t.transform.translation.y, t.transform.translation.z = map(float, self.m.cam_pos[cid])
+            (t.transform.rotation.x, t.transform.rotation.y, t.transform.rotation.z,
+             t.transform.rotation.w) = _mat_to_quat_xyzw(r_gl.reshape(3, 3) @ OPTICAL_TO_GL)
+            mounts.append(t)
+        self.tf_static.sendTransform(mounts)
 
     def destroy_node(self):
         self._stop.set()

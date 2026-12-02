@@ -1,0 +1,8 @@
+# Mission -> brain: may this tree be dosed? Answered by System 2 (pomegranate DSLM), fail-closed.
+string crop_id                  # e.g. F01-R01-C0003
+string row_id                   # e.g. R01
+TreeEvidence evidence           # System 1 evidence for this tree (from perception_node)
+float32 dose_ml                 # dose the operator asked for
+uint32 trees_completed          # trees already dosed in this field (field context for the prompt)
+---
+DoseAuthorization authorization # also published on /brain/dose_authorization for the safety node

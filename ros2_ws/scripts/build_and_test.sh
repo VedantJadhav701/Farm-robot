@@ -6,6 +6,7 @@ SRC="${ORCHARD_ROS_SRC:-$(cd "$(dirname "$0")/.." && pwd)}"
 WS="${ORCHARD_WS:-$HOME/orchard_ws}"
 export ORCHARD_REPO="${ORCHARD_REPO:-$(cd "$SRC/.." && pwd)}"
 source /opt/ros/jazzy/setup.bash
+export MUJOCO_GL="${MUJOCO_GL:-osmesa}"
 mkdir -p "$WS"
 rsync -a --delete --exclude build --exclude install --exclude log "$SRC/src/" "$WS/src/"
 cd "$WS"

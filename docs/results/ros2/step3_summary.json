@@ -1,0 +1,355 @@
+{
+  "step": 3,
+  "description": "ROS 2 Jazzy (WSL2): sim_bridge + safety_node + perception_node (System 1, YOLO11n-seg sim, CPU) + brain_node (System 2, pomegranate-dslm:1.5b-q8_0 via Ollama). Row 1 of the 5-tree demo world (seed 301) driven through the safety node with a stop at each tree; every tree with trunk+fruit evidence sent to the DSLM; one no-fruit case must be refused.",
+  "runs": 3,
+  "passed": 3,
+  "trees_found": [
+    "5/5",
+    "5/5",
+    "5/5"
+  ],
+  "trunk_err_cm_mean": [
+    0.95,
+    0.43,
+    0.63
+  ],
+  "trunk_err_cm_max": [
+    3.38,
+    0.85,
+    1.36
+  ],
+  "approved": [
+    5,
+    5,
+    5
+  ],
+  "false_targets": [
+    0,
+    0,
+    0
+  ],
+  "s2_latency_s_mean": [
+    1.77,
+    1.83,
+    1.78
+  ],
+  "no_fruit_case_refused": true,
+  "perception_cpu_ms_per_frame": "111-126 (WSL2, CPU torch, 640x480)",
+  "per_run": [
+    {
+      "step": 3,
+      "world_seed": 301,
+      "gt_trees_row1": 5,
+      "drive_sim_s": 66.5,
+      "tree_evidence_msgs": 156,
+      "tracks": 5,
+      "trees_with_fruit": 5,
+      "matched_trees": 5,
+      "false_targets": 0,
+      "trunk_err_cm_mean": 0.95,
+      "trunk_err_cm_max": 3.38,
+      "approved": 5,
+      "s2_latency_s_mean": 1.77,
+      "negative_case": {
+        "approved": false,
+        "reason": "REJECTED: needs both trunk-base and pomegranate-fruit evidence"
+      },
+      "checks": {
+        "all_trees_found_with_fruit": true,
+        "trunk_err_below_5cm": true,
+        "no_false_targets": true,
+        "dslm_approved_every_tree": true,
+        "no_fruit_case_refused": true,
+        "decisions_published": true
+      },
+      "result": "PASS",
+      "trees": [
+        {
+          "crop_id": "F01-R01-C0001",
+          "track": "T0001",
+          "x": 1.773,
+          "y": 0.805,
+          "fruit": 5,
+          "species_conf": 0.969,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t0",
+          "trunk_err_cm": 0.29,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 2.54,
+          "reason": "AUTHORIZED: F01-R01-C0001 \u2014 Pomegranate (Punica granatum) at 96.9% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        },
+        {
+          "crop_id": "F01-R01-C0002",
+          "track": "T0002",
+          "x": 4.758,
+          "y": 0.906,
+          "fruit": 3,
+          "species_conf": 0.967,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t1",
+          "trunk_err_cm": 0.36,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 1.61,
+          "reason": "AUTHORIZED: F01-R01-C0002 \u2014 Pomegranate (Punica granatum) at 96.7% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        },
+        {
+          "crop_id": "F01-R01-C0003",
+          "track": "T0003",
+          "x": 7.91,
+          "y": 0.879,
+          "fruit": 4,
+          "species_conf": 0.97,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t2",
+          "trunk_err_cm": 0.49,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 1.57,
+          "reason": "AUTHORIZED: F01-R01-C0003 \u2014 Pomegranate (Punica granatum) at 97.0% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        },
+        {
+          "crop_id": "F01-R01-C0004",
+          "track": "T0004",
+          "x": 10.707,
+          "y": 0.814,
+          "fruit": 4,
+          "species_conf": 0.961,
+          "base_visible": false,
+          "gt_tree": "tree_r0_t3",
+          "trunk_err_cm": 3.38,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 1.55,
+          "reason": "AUTHORIZED: F01-R01-C0004 \u2014 Pomegranate (Punica granatum) at 96.1% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        },
+        {
+          "crop_id": "F01-R01-C0005",
+          "track": "T0005",
+          "x": 13.666,
+          "y": 0.861,
+          "fruit": 3,
+          "species_conf": 0.972,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t4",
+          "trunk_err_cm": 0.25,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 1.58,
+          "reason": "AUTHORIZED: F01-R01-C0005 \u2014 Pomegranate (Punica granatum) at 97.2% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        }
+      ]
+    },
+    {
+      "step": 3,
+      "world_seed": 301,
+      "gt_trees_row1": 5,
+      "drive_sim_s": 66.4,
+      "tree_evidence_msgs": 197,
+      "tracks": 5,
+      "trees_with_fruit": 5,
+      "matched_trees": 5,
+      "false_targets": 0,
+      "trunk_err_cm_mean": 0.43,
+      "trunk_err_cm_max": 0.85,
+      "approved": 5,
+      "s2_latency_s_mean": 1.83,
+      "negative_case": {
+        "approved": false,
+        "reason": "REJECTED: needs both trunk-base and pomegranate-fruit evidence"
+      },
+      "checks": {
+        "all_trees_found_with_fruit": true,
+        "trunk_err_below_5cm": true,
+        "no_false_targets": true,
+        "dslm_approved_every_tree": true,
+        "no_fruit_case_refused": true,
+        "decisions_published": true
+      },
+      "result": "PASS",
+      "trees": [
+        {
+          "crop_id": "F01-R01-C0001",
+          "track": "T0001",
+          "x": 1.773,
+          "y": 0.806,
+          "fruit": 5,
+          "species_conf": 0.971,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t0",
+          "trunk_err_cm": 0.19,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 2.74,
+          "reason": "AUTHORIZED: F01-R01-C0001 \u2014 Pomegranate (Punica granatum) at 97.1% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        },
+        {
+          "crop_id": "F01-R01-C0002",
+          "track": "T0002",
+          "x": 4.758,
+          "y": 0.906,
+          "fruit": 4,
+          "species_conf": 0.966,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t1",
+          "trunk_err_cm": 0.37,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 1.6,
+          "reason": "AUTHORIZED: F01-R01-C0002 \u2014 Pomegranate (Punica granatum) at 96.6% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        },
+        {
+          "crop_id": "F01-R01-C0003",
+          "track": "T0003",
+          "x": 7.91,
+          "y": 0.879,
+          "fruit": 3,
+          "species_conf": 0.972,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t2",
+          "trunk_err_cm": 0.49,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 1.59,
+          "reason": "AUTHORIZED: F01-R01-C0003 \u2014 Pomegranate (Punica granatum) at 97.2% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        },
+        {
+          "crop_id": "F01-R01-C0004",
+          "track": "T0004",
+          "x": 10.693,
+          "y": 0.793,
+          "fruit": 5,
+          "species_conf": 0.96,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t3",
+          "trunk_err_cm": 0.85,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 1.63,
+          "reason": "AUTHORIZED: F01-R01-C0004 \u2014 Pomegranate (Punica granatum) at 96.0% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        },
+        {
+          "crop_id": "F01-R01-C0005",
+          "track": "T0005",
+          "x": 13.666,
+          "y": 0.861,
+          "fruit": 3,
+          "species_conf": 0.971,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t4",
+          "trunk_err_cm": 0.25,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 1.61,
+          "reason": "AUTHORIZED: F01-R01-C0005 \u2014 Pomegranate (Punica granatum) at 97.1% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        }
+      ]
+    },
+    {
+      "step": 3,
+      "world_seed": 301,
+      "gt_trees_row1": 5,
+      "drive_sim_s": 66.4,
+      "tree_evidence_msgs": 148,
+      "tracks": 5,
+      "trees_with_fruit": 5,
+      "matched_trees": 5,
+      "false_targets": 0,
+      "trunk_err_cm_mean": 0.63,
+      "trunk_err_cm_max": 1.36,
+      "approved": 5,
+      "s2_latency_s_mean": 1.78,
+      "negative_case": {
+        "approved": false,
+        "reason": "REJECTED: needs both trunk-base and pomegranate-fruit evidence"
+      },
+      "checks": {
+        "all_trees_found_with_fruit": true,
+        "trunk_err_below_5cm": true,
+        "no_false_targets": true,
+        "dslm_approved_every_tree": true,
+        "no_fruit_case_refused": true,
+        "decisions_published": true
+      },
+      "result": "PASS",
+      "trees": [
+        {
+          "crop_id": "F01-R01-C0001",
+          "track": "T0001",
+          "x": 1.773,
+          "y": 0.807,
+          "fruit": 5,
+          "species_conf": 0.969,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t0",
+          "trunk_err_cm": 0.18,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 2.47,
+          "reason": "AUTHORIZED: F01-R01-C0001 \u2014 Pomegranate (Punica granatum) at 96.9% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        },
+        {
+          "crop_id": "F01-R01-C0002",
+          "track": "T0002",
+          "x": 4.758,
+          "y": 0.906,
+          "fruit": 3,
+          "species_conf": 0.967,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t1",
+          "trunk_err_cm": 0.41,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 1.62,
+          "reason": "AUTHORIZED: F01-R01-C0002 \u2014 Pomegranate (Punica granatum) at 96.7% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        },
+        {
+          "crop_id": "F01-R01-C0003",
+          "track": "T0003",
+          "x": 7.906,
+          "y": 0.869,
+          "fruit": 2,
+          "species_conf": 0.97,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t2",
+          "trunk_err_cm": 1.36,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 1.58,
+          "reason": "AUTHORIZED: F01-R01-C0003 \u2014 Pomegranate (Punica granatum) at 97.0% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        },
+        {
+          "crop_id": "F01-R01-C0004",
+          "track": "T0004",
+          "x": 10.691,
+          "y": 0.795,
+          "fruit": 5,
+          "species_conf": 0.962,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t3",
+          "trunk_err_cm": 0.97,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 1.61,
+          "reason": "AUTHORIZED: F01-R01-C0004 \u2014 Pomegranate (Punica granatum) at 96.2% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        },
+        {
+          "crop_id": "F01-R01-C0005",
+          "track": "T0005",
+          "x": 13.666,
+          "y": 0.861,
+          "fruit": 3,
+          "species_conf": 0.972,
+          "base_visible": true,
+          "gt_tree": "tree_r0_t4",
+          "trunk_err_cm": 0.25,
+          "approved": true,
+          "dose_ml": 80.0,
+          "s2_s": 1.61,
+          "reason": "AUTHORIZED: F01-R01-C0005 \u2014 Pomegranate (Punica granatum) at 97.2% conf. Stage: fruiting. Dose: 80 mL NPK 13:0:45 (KNO3) (protocol: 120 mL). | SLM: AUTHORIZED: "
+        }
+      ]
+    }
+  ]
+}

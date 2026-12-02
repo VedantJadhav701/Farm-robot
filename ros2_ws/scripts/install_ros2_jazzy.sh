@@ -29,4 +29,13 @@ apt-get install -y -qq "$BASE" ros-dev-tools \
 # MuJoCo for the simulation bridge (pip, outside the ROS apt packages)
 pip3 install --break-system-packages -q "mujoco==3.16.0"
 
+# System 1 (perception_node): CPU torch + ultralytics; System 2 (brain_node): pydantic.
+# - typing_extensions is Debian-owned and blocks pip upgrades unless reinstalled first.
+# - numpy stays < 2 so the apt-built ROS Python packages keep working.
+# - torch from the CPU index (the default index pulls a ~2.5 GB CUDA build; the Pi 5 has no GPU).
+pip3 install --break-system-packages -q --ignore-installed typing_extensions
+pip3 install --break-system-packages -q "numpy<2" torch torchvision --index-url https://download.pytorch.org/whl/cpu
+pip3 install --break-system-packages -q "numpy<2" "ultralytics==8.3.*" pydantic
+python3 -c "import torch, ultralytics, pydantic, mujoco; print('python deps OK')"
+
 echo "ROS 2 Jazzy installed: $(ls /opt/ros)"
